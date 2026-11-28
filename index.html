@@ -1,0 +1,68 @@
+<!doctype html>
+<!--
+  우리 언제 만날까? — v1
+  v1 (2026-11-28): 처음 만듦. 모임 만들기 · 칠하기 · 현황(진하기 3단계+점) · 세부 시간(10/5/1분)
+                   · 카톡 글 붙여넣기 · 단톡방 현황 카드 · 확정 · 캘린더 파일 · 설정 · 홈 화면 설치(PWA)
+-->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>우리 언제 만날까?</title>
+<meta name="description" content="로그인 없이 링크 하나로, 다 같이 되는 시간을 찾아요.">
+<meta name="theme-color" content="#1E3932">
+<meta property="og:title" content="우리 언제 만날까?">
+<meta property="og:description" content="되는 시간만 칠하면, 모두 되는 시간을 찾아 드려요.">
+<meta property="og:image" content="img/og.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..24,400,0..1,0&display=block">
+<link rel="stylesheet" href="css/style.css">
+<script>
+  // 테마·글자 크기를 화면 그리기 전에 먼저 적용 (깜빡임 방지)
+  (function () {
+    try {
+      var p = JSON.parse(localStorage.getItem('ue.prefs') || '{}');
+      var t = p.theme || 'system';
+      var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.dataset.size = p.size || 'm';
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+  <!-- 로딩 화면: 밤하늘 + 별똥별 -->
+  <div id="loader" class="loader" aria-live="polite">
+    <div class="sky" aria-hidden="true">
+      <span class="star" style="left:12%;top:18%"></span><span class="star" style="left:30%;top:9%"></span>
+      <span class="star" style="left:52%;top:22%"></span><span class="star" style="left:74%;top:12%"></span>
+      <span class="star" style="left:88%;top:30%"></span><span class="star" style="left:20%;top:40%"></span>
+      <span class="star" style="left:64%;top:44%"></span><span class="star" style="left:40%;top:60%"></span>
+      <span class="star" style="left:82%;top:66%"></span><span class="star" style="left:8%;top:72%"></span>
+      <span class="shoot"></span><span class="shoot s2"></span>
+    </div>
+    <div class="loader-text">
+      <span class="ms fill" style="font-size:40px;color:#E3B54A">nights_stay</span>
+      <div class="loader-title">우리 언제 만날까?</div>
+      <div class="loader-sub">모두가 되는 시간을 찾는 중…</div>
+    </div>
+  </div>
+
+  <main id="app" class="app" hidden></main>
+
+  <!-- 아래에서 올라오는 서랍 (공용) -->
+  <div id="sheetWrap" class="sheet-wrap" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <section id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></section>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

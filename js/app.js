@@ -1,0 +1,914 @@
+// 우리 언제 만날까? — 화면과 동작 v1
+// v1 (2026-11-28): 처음 만듦. 모임 만들기 · 칠하기(끌어서 여러 칸) · 현황(진하기 3단계 + 점) · 추천 TOP3 · 사람별 막대
+//                  · 세부 시간(길게 눌러 10/5/1분) · 카톡 글 붙여넣기 · 단톡방 현황 카드 · 확정 · 캘린더 파일 · 설정
+import { createStore } from './store.js';
+import { parseKakao } from './parse.js';
+import { KAKAO_JS_KEY, APP_VERSION } from './config.js';
+import {
+  DOW, hm, hmKo, ymd, parseYmd, dateLabelDow, dowOf, toPairs, toFlat, norm, addRange, subRange,
+  cover, fullyCovers, slots, level, findBest, icsFor
+} from './time.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ms = (name, extra = '') => `<span class="ms ${extra}" aria-hidden="true">${name}</span>`;
+const LS = {
+  get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+
+const TAGS = [['music_note', '연습'], ['groups', '회의'], ['restaurant', '식사'], ['menu_book', '스터디'], ['church', '예배'], ['luggage', '여행'], ['celebration', '파티']];
+const S = {
+  store: null, page: null,
+  draft: null,
+  m: null, people: [], mine: {}, mineLoaded: false, name: '', unsubs: [],
+  view: { unit: null, overlay: null },
+  saveTimer: null, saveState: 'idle',
+  installEvt: null
+};
+const prefs = LS.get('ue.prefs', { theme: 'system', size: 'm' });
+
+// ── 시작 ───────────────────────────────────
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs);
+window.addEventListener('error', (e) => S.store && S.store.logError(e.message, (e.filename || '') + ':' + (e.lineno || '')));
+window.addEventListener('unhandledrejection', (e) => S.store && S.store.logError('promise: ' + (e.reason && e.reason.message || e.reason), 'promise'));
+
+(async function boot() {
+  applyPrefs();
+  try { S.store = await createStore(); } catch (e) { console.error(e); }
+  window.addEventListener('hashchange', route);
+  route();
+  setTimeout(() => { const l = $('#loader'); l.classList.add('hide'); setTimeout(() => l.remove(), 450); }, 350);
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+
+function applyPrefs() {
+  const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.dataset.size = prefs.size || 'm';
+  const meta = $('meta[name="theme-color"]'); if (meta) meta.content = dark ? '#0F1E1A' : '#1E3932';
+}
+function savePrefs() { LS.set('ue.prefs', prefs); applyPrefs(); }
+
+function route() {
+  S.unsubs.forEach((f) => f && f()); S.unsubs = [];
+  closeSheet();
+  const h = location.hash.replace(/^#\/?/, '');
+  const m = h.match(/^m\/([a-z0-9]{6,20})/);
+  const app = $('#app');
+  app.hidden = false;
+  if (m) openMeeting(m[1], /[?&]new=1/.test(h));
+  else renderHome();
+  window.scrollTo(0, 0);
+}
+
+const meetUrl = (id) => location.href.split('#')[0] + '#/m/' + id;
+const appUrl = () => location.href.split('#')[0];
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// ════════════════════════════════════════════
+// 1. 만들기 화면
+// ════════════════════════════════════════════
+function newDraft() {
+  return { title: '', desc: '', tag: '', dates: new Set(), start: 18 * 60, end: 24 * 60, unit: 30, fine: true, step: 5, names: [], month: 0 };
+}
+
+function renderHome() {
+  S.page = 'home';
+  if (!S.draft) S.draft = newDraft();
+  const d = S.draft;
+  const recent = LS.get('ue.recent', []);
+  const app = $('#app');
+  app.className = 'app home-bg';
+  app.innerHTML = `
+  <div class="hero">
+    <div class="blob b1" aria-hidden="true"></div><div class="blob b2" aria-hidden="true"></div>
+    <header class="head" style="position:relative">
+      <div class="brand grow"><img class="brand-mark" src="img/icon.svg" alt="">우리 언제 만날까?</div>
+      <button class="icon-btn" data-act="settings" aria-label="설정">${ms('settings')}</button>
+    </header>
+    <section class="section stack" style="position:relative;padding:18px 22px 0">
+      <span class="chip-btn" style="align-self:flex-start;background:var(--card);box-shadow:var(--shadow-s)">${ms('bolt')}가입·로그인 없이 바로</span>
+      <h1 class="make-title">무슨 모임이에요?</h1>
+      <input id="fTitle" class="big-input" maxlength="40" placeholder="예: 성탄공연 첫 모임" value="${esc(d.title)}" aria-label="모임 이름">
+      <div class="tags" id="tags" role="group" aria-label="모임 종류"></div>
+      <input id="fDesc" class="input" maxlength="60" placeholder="한 줄 설명 (선택) · 예: 곡 선정과 컨셉 나누기" value="${esc(d.desc)}" aria-label="한 줄 설명">
+    </section>
+  </div>
+  <section class="section stack" style="padding:24px 22px 0">
+    <div class="cal-head">
+      <span class="label grow">어느 날 중에서? <span class="hint" id="dateCount" style="font-weight:500"></span></span>
+      <button class="icon-btn plain" data-act="month" data-v="-1" aria-label="이전 달">${ms('chevron_left')}</button>
+      <b id="monthLabel" style="font-size:var(--fs-3);min-width:76px;text-align:center"></b>
+      <button class="icon-btn plain" data-act="month" data-v="1" aria-label="다음 달">${ms('chevron_right')}</button>
+    </div>
+    <div class="tags">
+      <button class="chip-btn" data-act="quick" data-v="7">${ms('date_range')}오늘부터 7일</button>
+      <button class="chip-btn" data-act="quick" data-v="weekend">${ms('weekend')}이번 주말</button>
+      <button class="chip-btn" data-act="quick" data-v="clear">${ms('backspace')}다 지우기</button>
+    </div>
+    <div class="cal" id="cal"></div>
+  </section>
+  <section class="section stack" style="padding:24px 22px 0">
+    <div class="label" style="justify-content:space-between"><span>몇 시 사이? <span class="hint" style="font-weight:400">양 끝을 당겨요</span></span><span id="timeText" style="color:var(--primary)"></span></div>
+    <div class="range" id="range">
+      <div class="track"></div><div class="fill" id="rangeFill"></div>
+      <input type="range" id="rStart" min="0" max="1440" step="30" value="${d.start}" aria-label="시작 시간">
+      <input type="range" id="rEnd" min="0" max="1440" step="30" value="${d.end}" aria-label="끝 시간">
+    </div>
+    <div class="range-scale"><span>밤 12시</span><span>오전 6시</span><span>낮 12시</span><span>오후 6시</span><span>밤 12시</span></div>
+  </section>
+  <section class="section" style="padding:22px 18px 0">
+    <div class="opt-box" id="opts"></div>
+  </section>
+  <section class="section stack" style="padding:22px 22px 0">
+    <label class="label" for="fName">누가 오나요? <span class="hint" style="font-weight:400">(선택 · 아직 안 한 사람을 알려 줘요)</span></label>
+    <div class="row"><input id="fName" class="input grow" maxlength="20" placeholder="이름 적고 Enter"><button class="btn small" data-act="addName">${ms('add')}더하기</button></div>
+    <div class="name-chips" id="nameChips"></div>
+  </section>
+  ${recent.length ? `<section class="section stack" style="padding:28px 22px 0">
+    <div class="label">${ms('history')}최근 모임</div>
+    <div class="recent">${recent.slice(0, 5).map((r) => `<a href="#/m/${esc(r.id)}"><div class="recent-item">${ms('event_available')}<div class="grow" style="min-width:0"><div style="font-weight:600;font-size:var(--fs-3)">${esc(r.title)}</div><div class="hint">${new Date(r.at).toLocaleDateString('ko-KR')} 에 열어 봄</div></div>${ms('chevron_right')}</div></a>`).join('')}</div>
+  </section>` : ''}
+  <p class="hint" style="text-align:center;padding:28px 22px 8px">무료로 마음껏 쓰세요 · 만든 사람 현우</p>`;
+  renderDock(`<button class="btn big dark pill grow" data-act="create">${ms('link')}링크 만들고 보내기</button>`);
+  renderTags(); renderCal(); renderTime(); renderOpts(); renderNames();
+  $('#fTitle').addEventListener('input', (e) => { d.title = e.target.value; });
+  $('#fDesc').addEventListener('input', (e) => { d.desc = e.target.value; });
+  const fn = $('#fName');
+  fn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addName(); } });
+  const rs = $('#rStart'), re = $('#rEnd');
+  const onRange = (which) => {
+    let a = +rs.value, b = +re.value;
+    if (b - a < 60) { if (which === 's') { a = Math.min(a, 1380); b = a + 60; } else { b = Math.max(b, 60); a = b - 60; } }
+    rs.value = a; re.value = b; d.start = a; d.end = b; renderTime();
+  };
+  rs.addEventListener('input', () => onRange('s'));
+  re.addEventListener('input', () => onRange('e'));
+}
+
+function renderDock(html, wide) {
+  let dock = $('#dock');
+  if (!dock) { dock = document.createElement('div'); dock.id = 'dock'; dock.className = 'dock'; document.body.appendChild(dock); }
+  dock.classList.toggle('wide', !!wide);
+  dock.hidden = !html.trim();
+  dock.innerHTML = `<div class="dock-inner" style="flex-direction:column;gap:0"><div class="row">${html}</div></div>`;
+}
+
+function renderTags() {
+  const d = S.draft;
+  $('#tags').innerHTML = TAGS.map(([ic, lb]) => `<button class="chip-btn ${d.tag === lb ? 'on' : ''}" data-act="tag" data-v="${lb}" aria-pressed="${d.tag === lb}">${ms(ic)}${lb}</button>`).join('');
+}
+
+function renderCal() {
+  const d = S.draft;
+  const now = new Date(); const today = ymd(now);
+  const base = new Date(now.getFullYear(), now.getMonth() + d.month, 1);
+  $('#monthLabel').textContent = `${base.getFullYear()}년 ${base.getMonth() + 1}월`;
+  const first = base.getDay();
+  const days = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
+  let html = DOW.map((w, i) => `<div class="dow ${i === 0 ? 'sun' : ''}">${w}</div>`).join('');
+  for (let i = 0; i < first; i++) html += '<span class="day blank"></span>';
+  for (let i = 1; i <= days; i++) {
+    const key = ymd(new Date(base.getFullYear(), base.getMonth(), i));
+    const past = key < today;
+    const on = d.dates.has(key);
+    html += `<button class="day ${on ? 'on' : ''} ${past ? 'past' : ''} ${key === today ? 'today' : ''}" ${past ? 'disabled' : ''} data-act="day" data-v="${key}" aria-pressed="${on}" aria-label="${base.getMonth() + 1}월 ${i}일">${i}</button>`;
+  }
+  $('#cal').innerHTML = html;
+  $('#dateCount').textContent = d.dates.size ? `${d.dates.size}일 고름` : '눌러서 고르기';
+}
+
+function renderTime() {
+  const d = S.draft;
+  $('#timeText').textContent = `${hmKo(d.start)} ~ ${hmKo(d.end)}`;
+  const f = $('#rangeFill'); f.style.left = (d.start / 1440 * 100) + '%'; f.style.right = (100 - d.end / 1440 * 100) + '%';
+}
+
+function renderOpts() {
+  const d = S.draft;
+  $('#opts').innerHTML = `
+    <div class="opt-row">${ms('grid_view')}<span class="grow" style="font-weight:600;font-size:var(--fs-3)">칸 크기</span>
+      <div class="seg" role="group" aria-label="칸 크기">${[[60, '1시간'], [30, '30분']].map(([v, l]) => `<button class="${d.unit === v ? 'on' : ''}" data-act="unit" data-v="${v}" aria-pressed="${d.unit === v}">${l}</button>`).join('')}</div>
+    </div>
+    <div class="opt-row">${ms('tune')}<div class="grow"><div style="font-weight:600;font-size:var(--fs-3)">세부 시간까지 고르기</div><div class="hint">칸을 길게 누르면 분 단위로 골라요</div></div>
+      <button class="switch" role="switch" aria-checked="${d.fine}" aria-label="세부 시간까지 고르기" data-act="fine"></button>
+    </div>
+    ${d.fine ? `<div class="row" style="padding-left:30px;flex-wrap:wrap">${[10, 5, 1].map((v) => `<button class="chip-btn ${d.step === v ? 'on' : ''}" data-act="step" data-v="${v}" aria-pressed="${d.step === v}">${v}분</button>`).join('')}</div>` : ''}`;
+}
+
+function renderNames() {
+  const d = S.draft;
+  $('#nameChips').innerHTML = d.names.map((n, i) => `<button class="chip-btn" data-act="delName" data-v="${i}" aria-label="${esc(n)} 빼기">${esc(n)}${ms('close')}</button>`).join('');
+}
+function addName() {
+  const fn = $('#fName'); const v = fn.value.trim().replace(/,$/, '');
+  if (!v) return;
+  v.split(/[,\s]+/).filter(Boolean).forEach((n) => { if (!S.draft.names.includes(n) && S.draft.names.length < 50) S.draft.names.push(n.slice(0, 20)); });
+  fn.value = ''; renderNames(); fn.focus();
+}
+
+async function createMeeting(btn) {
+  const d = S.draft;
+  const title = (d.title.trim() || (d.tag ? d.tag + ' 모임' : '')).slice(0, 40);
+  if (!title) { toast('모임 이름을 적어 주세요'); $('#fTitle').focus(); return; }
+  if (!d.dates.size) { toast('날짜를 하루 이상 골라 주세요'); $('#cal').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  if (d.dates.size > 31) { toast('날짜는 31일까지 고를 수 있어요'); return; }
+  btn.disabled = true;
+  try {
+    const id = await S.store.createMeeting({
+      title, desc: d.desc.trim().slice(0, 60), tag: d.tag, dates: [...d.dates].sort(),
+      start: d.start, end: d.end, unit: d.unit, fine: d.fine, step: d.fine ? d.step : 0,
+      expected: d.names, confirmed: null, v: 1
+    });
+    S.draft = null;
+    location.hash = '#/m/' + id + '?new=1';
+  } catch (e) {
+    console.error(e); toast('만들지 못했어요. 인터넷 연결을 확인해 주세요'); btn.disabled = false;
+    S.store.logError('create: ' + e.message, 'create');
+  }
+}
+
+// ════════════════════════════════════════════
+// 2. 모임 화면
+// ════════════════════════════════════════════
+function openMeeting(id, isNew) {
+  S.page = 'meet';
+  S.m = null; S.people = []; S.mine = {}; S.mineLoaded = false; S.view = { unit: null, overlay: null }; S.askedName = !!isNew;
+  S.name = LS.get('ue.name.' + id, '');
+  const app = $('#app');
+  app.className = 'app wide';
+  app.innerHTML = `<div class="empty" style="padding-top:30vh">${ms('hourglass_top')}불러오는 중…</div>`;
+  renderDock('');
+  let first = true;
+  S.unsubs.push(S.store.watchMeeting(id, (m, err) => {
+    if (!m) {
+      app.innerHTML = `<div class="empty" style="padding-top:22vh">${emptyArt()}<b style="font-size:var(--fs-4);color:var(--ink)">모임을 찾을 수 없어요</b>링크가 바르게 복사됐는지 확인해 주세요.<a class="btn primary" href="#/" style="text-decoration:none;margin-top:8px">${ms('add')}새 모임 만들기</a></div>`;
+      renderDock(''); return;
+    }
+    S.m = m;
+    if (!S.view.unit) S.view.unit = m.unit || 30;
+    remember(m);
+    renderMeeting();
+    if (first) {
+      first = false;
+      if (isNew) { history.replaceState(null, '', '#/m/' + id); openShare('new'); }
+    }
+  }));
+  S.unsubs.push(S.store.watchPeople(id, (list) => {
+    S.people = list;
+    const me = list.find((p) => p.id === S.store.uid);
+    if (me && !S.mineLoaded) {
+      S.mine = {}; for (const [k, v] of Object.entries(me.avail || {})) S.mine[k] = toPairs(v);
+      if (!S.name) { S.name = me.name; LS.set('ue.name.' + id, me.name); }
+      S.mineLoaded = true;
+    }
+    if (!me) S.mineLoaded = true;
+    if (S.m) renderMeeting(true);
+  }));
+}
+
+function remember(m) {
+  const r = LS.get('ue.recent', []).filter((x) => x.id !== m.id);
+  r.unshift({ id: m.id, title: m.title, at: Date.now() });
+  LS.set('ue.recent', r.slice(0, 12));
+}
+
+const isOwner = () => S.m && S.m.owner === S.store.uid;
+function others() { return S.people.filter((p) => p.id !== S.store.uid); }
+// 계산용 참여자 목록 (나는 아직 저장 안 된 칠하기까지 반영)
+function everyone() {
+  const list = others().map((p) => ({ id: p.id, name: p.name, pairsOf: (d) => toPairs((p.avail || {})[d]) , avail: p.avail }));
+  if (S.name) list.push({ id: S.store.uid, name: S.name, me: true, pairsOf: (d) => S.mine[d] || [], avail: Object.fromEntries(Object.entries(S.mine).map(([k, v]) => [k, toFlat(v)])) });
+  return list;
+}
+
+function renderMeeting(soft) {
+  const m = S.m; if (!m) return;
+  if (soft && $('#grid')) { renderTops(); renderGrid(); renderPeopleMini(); renderBanner(); return; }
+  const app = $('#app');
+  const ev = everyone();
+  const tagIcon = (TAGS.find((t) => t[1] === m.tag) || ['event_available'])[0];
+  app.className = 'app wide';
+  app.innerHTML = `
+  <header class="head">
+    <a class="icon-btn" href="#/" aria-label="처음 화면">${ms('home')}</a>
+    <div class="grow">
+      <div class="title">${esc(m.title)}</div>
+      <div class="sub">${ms(tagIcon, 'fill')} ${m.desc ? esc(m.desc) + ' · ' : ''}${esc(m.dates.length)}일 중에서 · ${hmKo(m.start)}~${hmKo(m.end)}</div>
+    </div>
+    <button class="icon-btn" data-act="share" data-v="status" aria-label="링크 공유">${ms('ios_share')}</button>
+    <button class="icon-btn" data-act="settings" aria-label="설정">${ms('settings')}</button>
+  </header>
+  <div id="banner"></div>
+  <div class="meet-grid">
+    <div class="main stack">
+      <div class="only-narrow">
+        <div class="label" style="padding:4px 20px 0">${ms('auto_awesome', 'fill')}<span style="color:var(--ink)">지금 가장 좋은 시간</span></div>
+        <div class="tops" id="topsN"></div>
+      </div>
+      <div class="paint card">
+        <div class="paint-head">
+          <div class="grow">
+            <div class="label">내 시간 칠하기</div>
+            <button class="hint" data-act="name" style="border:0;background:none;padding:0;display:inline-flex;align-items:center;gap:2px;color:var(--primary);font-weight:600">${ms('person')}<span id="myName">${S.name ? esc(S.name) : '이름 적기'}</span></button>
+          </div>
+          <div class="seg" role="group" aria-label="칸 크기" id="unitSeg"></div>
+          <button class="icon-btn" id="ovBtn" data-act="overlay" aria-label="다른 사람 겹쳐 보기" style="width:var(--btn-s);height:var(--btn-s)">${ms('group')}</button>
+        </div>
+        <div class="grid-scroll"><div class="g" id="grid"></div></div>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="tip">${ms(m.fine ? 'tune' : 'swipe')}<span>${m.fine ? `누른 채 끌면 여러 칸을 한 번에 · 칸을 <b>길게 누르면 ${m.step || 5}분 단위</b>로 골라요` : '누른 채로 끌면 여러 칸을 한 번에 칠해요'}</span></div>
+    </div>
+    <aside class="side stack only-wide">
+      <div class="card" style="padding:16px">
+        <div class="label">${ms('auto_awesome', 'fill')}지금 가장 좋은 시간</div>
+        <div class="tops" id="topsW"></div>
+      </div>
+      <div class="card" style="padding:16px" id="peopleMini"></div>
+    </aside>
+  </div>`;
+  renderDock(`
+    <button class="btn big white" data-act="paste" style="flex:none;padding:0 14px">${ms('content_paste')}<span>카톡 글로 채우기</span></button>
+    <button class="btn big primary grow" data-act="share" data-v="status">${ms('forum')}단톡방에 알리기</button>`, true);
+  const dock = $('#dock .dock-inner'); dock.insertAdjacentHTML('afterbegin', `<div class="save-state" id="saveState"></div>`);
+  renderBanner(); renderTops(); renderGrid(); renderPeopleMini(); renderSaveState();
+  bindGrid();
+  if (!S.name && !S.askedName) {
+    S.askedName = true;
+    setTimeout(() => { if (!S.name && $('#sheetWrap').hidden && S.page === 'meet') openName(); }, 900);
+  }
+  void ev;
+}
+
+function renderBanner() {
+  const el = $('#banner'); if (!el) return;
+  const c = S.m.confirmed;
+  if (!c) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="banner" style="margin-bottom:4px">
+    <div class="row">${ms('event_available', 'fill')}<div class="grow"><div style="font-size:var(--fs-1);opacity:.85">시간이 정해졌어요!</div><div style="font-size:var(--fs-4);font-weight:700">${dateLabelDow(c.date)} ${hm(c.s)}~${hm(c.e)}</div></div></div>
+    <div class="row" style="flex-wrap:wrap">
+      <button class="btn gold" data-act="ics">${ms('calendar_add_on')}내 캘린더에 넣기</button>
+      <button class="btn on-dark" data-act="share" data-v="confirm">${ms('forum')}알리기</button>
+      ${isOwner() ? `<button class="btn on-dark" data-act="unconfirm">${ms('undo')}확정 풀기</button>` : ''}
+    </div></div>`;
+}
+
+function topCards() {
+  const ev = everyone();
+  if (!ev.length) return null;
+  return findBest(S.m, ev.map((p) => ({ id: p.id, name: p.name, avail: p.avail })), 3);
+}
+function renderTops() {
+  const best = topCards();
+  const total = everyone().length;
+  const html = (!best || !best.length)
+    ? `<div class="empty" style="flex:1;padding:12px">${emptyArt()}<span>${total ? '아직 겹치는 시간이 없어요' : '아직 아무도 칠하지 않았어요.<br>첫 번째로 칠해 보세요!'}</span></div>`
+    : best.map((c, i) => {
+        const all = c.count >= total;
+        const pct = Math.round(c.count / total * 100);
+        const color = all ? 'var(--gold-bright)' : 'var(--primary)';
+        return `<button class="top-card ${i === 0 ? 'best' : ''}" data-act="top" data-v="${i}">
+          <span class="ring" style="background:conic-gradient(${color} 0 ${pct}%, var(--chip) ${pct}% 100%)"><b>${c.count}/${total}</b></span>
+          <span class="txt" style="display:flex;flex-direction:column;gap:1px">
+            <span class="k">${ms(all ? 'star' : 'group', 'fill')}${all ? '모두 가능' : c.count + '명 가능'}</span>
+            <span class="d">${dateLabelDow(c.date)}</span>
+            <span class="t">${hm(c.s)}~${hm(c.e)}</span>
+          </span></button>`;
+      }).join('');
+  S._best = best;
+  const n = $('#topsN'), w = $('#topsW');
+  if (n) n.innerHTML = html; if (w) w.innerHTML = html;
+}
+
+function renderPeopleMini() {
+  const el = $('#peopleMini'); if (!el) return;
+  const ev = everyone();
+  const missing = (S.m.expected || []).filter((n) => !ev.some((p) => p.name === n));
+  el.innerHTML = `<div class="row"><div class="label grow">${ms('group')}참여 ${ev.length}명</div><button class="btn small" data-act="people">자세히</button></div>
+    <div class="name-chips" style="margin-top:10px">${ev.map((p) => `<span class="chip-btn" style="background:var(--mint)">${ms('check_circle', 'fill')}${esc(p.name)}</span>`).join('') || '<span class="hint">아직 아무도 없어요</span>'}</div>
+    ${missing.length ? `<div class="hint" style="margin-top:10px">아직: ${missing.map(esc).join(', ')}</div>` : ''}`;
+}
+
+// ── 격자 그리기 ──
+function unitNow() { return S.view.unit || S.m.unit || 30; }
+function overlayOn() {
+  if (S.view.overlay === null) return others().length > 0;
+  return S.view.overlay;
+}
+function cellState(date, s, e, ev, total, ov) {
+  const mine = cover(S.mine[date] || [], s, e);
+  let cls = 'cell', inner = '', style = '';
+  if (ov) {
+    let full = 0, part = 0;
+    for (const p of ev) { const k = cover(p.pairsOf(date), s, e).kind; if (k === 'full') full++; else if (k === 'part') part++; }
+    const lv = level(full, total);
+    cls += ' h' + lv;
+    if (mine.kind === 'full') { cls += ' ring-full'; inner += `<span class="ms chk" aria-hidden="true">check_circle</span>`; }
+    else if (mine.kind === 'part') { cls += ' ring-part'; inner += `<span class="pl">${mine.lo > s ? hm(mine.lo).slice(-2) + '~' : '~' + hm(mine.hi).slice(-2)}</span>`; }
+    if (full + part <= 8) inner += '<span class="dt"></span>'.repeat(full) + '<span class="dt hollow"></span>'.repeat(part);
+    else inner += `<span class="num">${full}${part ? '+' + part : ''}</span>`;
+    return { cls, inner, style, label: `${full}명 가능${part ? ', ' + part + '명 일부' : ''}${mine.kind === 'full' ? ', 나 가능' : mine.kind === 'part' ? ', 나 일부' : ''}` };
+  }
+  if (mine.kind === 'full') { cls += ' mine-solid'; inner = `<span class="ms chk" aria-hidden="true">check_circle</span>`; }
+  else if (mine.kind === 'part') {
+    const a = (mine.lo - s) / (e - s) * 100, b = (mine.hi - s) / (e - s) * 100;
+    style = `background:linear-gradient(180deg, var(--cell-empty) ${a}%, var(--primary) ${a}%, var(--primary) ${b}%, var(--cell-empty) ${b}%)`;
+    inner = `<span class="pl" style="color:var(--ink)">${mine.lo > s ? hm(mine.lo) + '~' : '~' + hm(mine.hi)}</span>`;
+  }
+  return { cls, inner, style, label: mine.kind === 'full' ? '나 가능' : mine.kind === 'part' ? '나 일부 가능' : '비어 있음' };
+}
+
+function renderGrid() {
+  const m = S.m, g = $('#grid'); if (!g) return;
+  const unit = unitNow(), ov = overlayOn();
+  const ev = everyone(), total = ev.length;
+  const rows = slots(m.start, m.end, unit);
+  const rowH = unit >= 60 ? 46 : 34;
+  g.style.gridTemplateColumns = `44px repeat(${m.dates.length}, minmax(52px, 1fr))`;
+  let html = '<div class="corner"></div>';
+  for (const d of m.dates) { const dt = parseYmd(d); html += `<div class="dh ${dt.getDay() === 0 ? 'sun' : ''}"><b>${DOW[dt.getDay()]}</b><span>${dt.getMonth() + 1}/${dt.getDate()}</span></div>`; }
+  for (const [s, e] of rows) {
+    html += `<div class="tl" style="height:${rowH}px">${s % 60 === 0 ? hm(s) : ''}</div>`;
+    for (const d of m.dates) {
+      const c = cellState(d, s, e, ev, total, ov);
+      html += `<button class="${c.cls}" style="height:${rowH}px;${c.style}" data-d="${d}" data-s="${s}" data-e="${e}" aria-label="${dateLabelDow(d)} ${hm(s)}~${hm(e)}, ${c.label}">${c.inner}</button>`;
+    }
+  }
+  g.innerHTML = html;
+  $('#unitSeg').innerHTML = [[60, '1시간'], [30, '30분']].map(([v, l]) => `<button class="${unit === v ? 'on' : ''}" data-act="vunit" data-v="${v}" aria-pressed="${unit === v}">${l}</button>`).join('');
+  const ob = $('#ovBtn'); ob.style.background = ov ? 'var(--mint)' : ''; ob.setAttribute('aria-pressed', ov);
+  $('#legend').innerHTML = ov
+    ? `<span><i style="background:var(--heat1)"></i>조금</span><span><i style="background:var(--heat2)"></i>절반 이상</span><span><i style="background:var(--heat3)"></i>모두</span>
+       <span><span class="ld" style="display:inline-block"></span>점 하나 = 한 명</span><span><span class="ld hollow" style="display:inline-block"></span>일부만</span>
+       <span><i style="box-shadow:inset 0 0 0 2px var(--primary)"></i>나</span>`
+    : `<span><i style="background:var(--primary)"></i>내가 되는 시간</span><span>${ms('group', '')} 단추로 다른 사람 겹쳐 보기</span>`;
+}
+function refreshCell(btn) {
+  const d = btn.dataset.d, s = +btn.dataset.s, e = +btn.dataset.e;
+  const ev = everyone();
+  const c = cellState(d, s, e, ev, ev.length, overlayOn());
+  btn.className = c.cls; btn.innerHTML = c.inner;
+  btn.style.cssText = `height:${btn.style.height};${c.style}`;
+  btn.setAttribute('aria-label', `${dateLabelDow(d)} ${hm(s)}~${hm(e)}, ${c.label}`);
+}
+
+// ── 칠하기 (끌기 · 길게 누르기) ──
+function bindGrid() {
+  const g = $('#grid'); if (!g) return;
+  let p = null; // { mode, last, pending, timer, moved }
+  const cellAt = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.closest ? el.closest('#grid .cell') : null; };
+  const apply = (btn) => {
+    const d = btn.dataset.d, s = +btn.dataset.s, e = +btn.dataset.e;
+    S.mine[d] = p.mode === 'add' ? addRange(S.mine[d] || [], s, e) : subRange(S.mine[d] || [], s, e);
+    refreshCell(btn);
+  };
+  g.addEventListener('pointerdown', (ev) => {
+    const btn = ev.target.closest('.cell'); if (!btn || ev.button > 0) return;
+    ev.preventDefault();
+    if (!S.name) { openName(); return; }
+    const d = btn.dataset.d, s = +btn.dataset.s, e = +btn.dataset.e;
+    const full = cover(S.mine[d] || [], s, e).kind === 'full';
+    p = { mode: full ? 'sub' : 'add', last: btn, pending: btn, moved: false, timer: null };
+    btn.classList.add('pressing');
+    try { g.setPointerCapture(ev.pointerId); } catch (e2) {}
+    if (S.m.fine) p.timer = setTimeout(() => {
+      if (p && p.pending) { btn.classList.remove('pressing'); const pd = p.pending; p = null; if (navigator.vibrate) navigator.vibrate(15); openFine(pd.dataset.d, +pd.dataset.s, +pd.dataset.e); }
+    }, 480);
+  });
+  g.addEventListener('pointermove', (ev) => {
+    if (!p) return;
+    const btn = cellAt(ev.clientX, ev.clientY);
+    if (!btn || btn === p.last) return;
+    if (p.pending) { clearTimeout(p.timer); p.pending.classList.remove('pressing'); apply(p.pending); p.pending = null; }
+    p.last = btn; p.moved = true; apply(btn);
+  });
+  const end = () => {
+    if (!p) return;
+    clearTimeout(p.timer);
+    if (p.pending) { p.pending.classList.remove('pressing'); apply(p.pending); }
+    p = null; afterPaint();
+  };
+  g.addEventListener('pointerup', end);
+  g.addEventListener('pointercancel', end);
+  g.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  g.addEventListener('keydown', (ev) => {
+    const btn = ev.target.closest('.cell');
+    if (!btn || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+    ev.preventDefault(); if (!S.name) { openName(); return; }
+    const full = cover(S.mine[btn.dataset.d] || [], +btn.dataset.s, +btn.dataset.e).kind === 'full';
+    p = { mode: full ? 'sub' : 'add' }; apply(btn); p = null; afterPaint();
+  });
+}
+function afterPaint() { renderTops(); renderPeopleMini(); scheduleSave(); }
+
+function scheduleSave() {
+  S.saveState = 'dirty'; renderSaveState();
+  clearTimeout(S.saveTimer);
+  S.saveTimer = setTimeout(saveMine, 700);
+}
+async function saveMine() {
+  if (!S.m || !S.name) return;
+  S.saveState = 'saving'; renderSaveState();
+  const avail = {};
+  for (const d of S.m.dates) { const pr = norm(S.mine[d] || []); if (pr.length) avail[d] = toFlat(pr); }
+  try { await S.store.savePerson(S.m.id, { name: S.name, avail }); S.saveState = 'saved'; }
+  catch (e) { console.error(e); S.saveState = 'error'; S.store.logError('save: ' + e.message, 'save'); }
+  renderSaveState();
+}
+function renderSaveState() {
+  const el = $('#saveState'); if (!el) return;
+  const map = { idle: '', dirty: `${ms('edit')}고치는 중…`, saving: `${ms('sync')}저장 중…`, saved: `${ms('cloud_done')}자동 저장됨`, error: `${ms('error')}저장 못 함 · 인터넷을 확인해 주세요` };
+  el.innerHTML = map[S.saveState] || '';
+}
+
+// ════════════════════════════════════════════
+// 3. 서랍들
+// ════════════════════════════════════════════
+function openSheet(html, onMount) {
+  const w = $('#sheetWrap'), sh = $('#sheet');
+  sh.innerHTML = `<div class="grab" aria-hidden="true"></div>${html}`;
+  w.hidden = false;
+  document.body.style.overflow = 'hidden';
+  onMount && onMount(sh);
+  const f = sh.querySelector('[autofocus]'); if (f) setTimeout(() => f.focus(), 60);
+}
+function closeSheet() {
+  const w = $('#sheetWrap'); if (!w || w.hidden) return;
+  w.hidden = true; $('#sheet').innerHTML = ''; document.body.style.overflow = '';
+}
+const sheetHead = (title, sub) => `<div class="sheet-head"><div class="grow"><h2 class="sheet-title" id="sheetTitle">${title}</h2>${sub ? `<div class="hint">${sub}</div>` : ''}</div><button class="icon-btn" data-close aria-label="닫기" style="background:var(--chip);box-shadow:none">${ms('close')}</button></div>`;
+
+// 이름
+function openName() {
+  openSheet(`${sheetHead('이름만 적어 주세요', '로그인은 필요 없어요. 이 기기에 기억해 둘게요.')}
+    <div class="stack">
+      <input id="nameIn" class="input" maxlength="20" placeholder="예: 현우" value="${esc(S.name || LS.get('ue.lastName', ''))}" autofocus aria-label="내 이름">
+      <button class="btn big primary" data-act="saveName">${ms('check')}시작하기</button>
+      <p class="hint" style="margin:0">다른 휴대폰이나 컴퓨터에서 열면 이름을 다시 적어 주세요. 같은 이름이라도 새로 들어가요.</p>
+    </div>`, (sh) => {
+      $('#nameIn', sh).addEventListener('keydown', (e) => { if (e.key === 'Enter') saveName(); });
+    });
+}
+function saveName() {
+  const v = ($('#nameIn').value || '').trim().slice(0, 20);
+  if (!v) { toast('이름을 적어 주세요'); return; }
+  S.name = v; LS.set('ue.name.' + S.m.id, v); LS.set('ue.lastName', v);
+  closeSheet(); const mn = $('#myName'); if (mn) mn.textContent = v;
+  saveMine(); renderTops(); renderGrid(); renderPeopleMini();
+  toast(`${v} 님, 되는 칸을 눌러 칠해 주세요`);
+}
+
+// 세부 시간
+function openFine(date, cs, ce) {
+  const m = S.m;
+  const ws = Math.max(m.start, Math.floor((cs - 60) / 60) * 60 >= m.start ? cs - 60 : m.start);
+  const we = Math.min(m.end, ce + 60);
+  const mine = S.mine[date] || [];
+  const hit = mine.find(([a, b]) => b > cs && a < ce);
+  const F = { date, cs, ce, ws, we, step: m.step || 5, s: hit ? Math.max(ws, hit[0]) : cs, e: hit ? Math.min(we, hit[1]) : ce };
+  const draw = () => {
+    const sh = $('#sheet'); if (!sh) return;
+    const len = F.e - F.s, W = F.we - F.ws;
+    const pos = (t) => ((t - F.ws) / W * 100) + '%';
+    const tickCount = Math.min(W / F.step, 120);
+    const tickEvery = W / tickCount;
+    let ticks = '';
+    for (let i = 0; i < tickCount; i++) { const t = F.ws + i * tickEvery; ticks += `<span class="${t % 30 === 0 ? 'major' : ''}"></span>`; }
+    const bucket = Math.max(5, Math.ceil(W / 24 / 5) * 5);
+    const ev = others();
+    let strip = '';
+    for (let t = F.ws; t < F.we; t += bucket) {
+      const e2 = Math.min(t + bucket, F.we);
+      const n = ev.filter((p) => fullyCovers(toPairs((p.avail || {})[date]), t, e2)).length;
+      const lv = level(n, Math.max(ev.length, 1));
+      strip += `<div class="h${lv}" style="background:var(--heat${lv})" title="${hm(t)} ${n}명">${'<span class="dt"></span>'.repeat(Math.min(n, 6))}</div>`;
+    }
+    $('#fineBody').innerHTML = `
+      <div class="seg light" style="display:flex">${[10, 5, 1].map((v) => `<button style="flex:1" class="${F.step === v ? 'on' : ''}" data-fs="${v}" aria-pressed="${F.step === v}">${v}분</button>`).join('')}</div>
+      <div><div class="fine-read">${hm(F.s)} <small>~</small> ${hm(F.e)}</div><div class="hint" style="text-align:center;color:var(--primary);font-weight:600">${len}분 동안 돼요</div></div>
+      <div>
+        <div class="fine-bar" id="fineBar" aria-label="세부 시간 막대 · 눌러서 끝을 옮겨요">
+          <div class="ticks">${ticks}</div>
+          <div class="sel" style="left:${pos(F.s)};width:${(len / W * 100)}%"></div>
+          <div class="hd" style="left:${pos(F.s)}"></div><div class="hd" style="left:${pos(F.e)}"></div>
+        </div>
+        <div class="fine-scale"><span>${hm(F.ws)}</span><span>${hm(Math.round((F.ws + F.we) / 2 / 5) * 5)}</span><span>${hm(F.we)}</span></div>
+      </div>
+      <div class="row">
+        <div class="stepper"><button data-fn="s-" aria-label="시작 당기기">${ms('remove')}</button><div class="v"><small>시작</small><b>${hm(F.s)}</b></div><button data-fn="s+" aria-label="시작 미루기">${ms('add')}</button></div>
+        <div class="stepper"><button data-fn="e-" aria-label="끝 당기기">${ms('remove')}</button><div class="v"><small>끝</small><b>${hm(F.e)}</b></div><button data-fn="e+" aria-label="끝 미루기">${ms('add')}</button></div>
+      </div>
+      ${ev.length ? `<div><div class="label" style="margin-bottom:6px">이 시간대 다른 사람</div><div class="heat-strip">${strip}</div></div>` : ''}`;
+  };
+  openSheet(`${sheetHead('세부 시간 고르기', `${dateLabelDow(date)} · ${hm(cs)}~${hm(ce)} 칸`)}
+    <div class="stack" id="fineBody"></div>
+    <div class="row" style="margin-top:16px">
+      <button class="btn line" data-fine="clear">${ms('delete')}비우기</button>
+      <button class="btn big primary grow" data-fine="ok">${ms('check')}이 시간 넣기</button>
+    </div>`, (sh) => {
+      draw();
+      const snap = (t) => Math.round(t / F.step) * F.step;
+      sh.addEventListener('click', (e) => {
+        const fs = e.target.closest('[data-fs]'); if (fs) { F.step = +fs.dataset.fs; F.s = Math.max(F.ws, snap(F.s)); F.e = Math.min(F.we, Math.max(F.s + F.step, snap(F.e))); draw(); return; }
+        const fn = e.target.closest('[data-fn]');
+        if (fn) {
+          const k = fn.dataset.fn;
+          if (k === 's-') F.s = Math.max(F.ws, snap(F.s) - F.step);
+          if (k === 's+') F.s = Math.min(F.e - F.step, snap(F.s) + F.step);
+          if (k === 'e-') F.e = Math.max(F.s + F.step, snap(F.e) - F.step);
+          if (k === 'e+') F.e = Math.min(F.we, snap(F.e) + F.step);
+          draw(); return;
+        }
+        const ok = e.target.closest('[data-fine]');
+        if (ok) {
+          const lo = Math.min(F.cs, F.s), hi = Math.max(F.ce, F.e);
+          let pr = subRange(S.mine[date] || [], ok.dataset.fine === 'clear' ? F.cs : lo, ok.dataset.fine === 'clear' ? F.ce : hi);
+          if (ok.dataset.fine === 'ok') pr = addRange(pr, F.s, F.e);
+          S.mine[date] = pr; closeSheet(); renderGrid(); afterPaint();
+          toast(ok.dataset.fine === 'ok' ? `${hm(F.s)}~${hm(F.e)} 넣었어요` : '비웠어요');
+        }
+      });
+      let drag = null;
+      const tAt = (x) => { const r = $('#fineBar').getBoundingClientRect(); return Math.max(F.ws, Math.min(F.we, snap(F.ws + (x - r.left) / r.width * (F.we - F.ws)))); };
+      sh.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest('#fineBar')) return;
+        const t = tAt(e.clientX); drag = Math.abs(t - F.s) <= Math.abs(t - F.e) ? 's' : 'e';
+        sh.setPointerCapture(e.pointerId); move(e);
+      });
+      const move = (e) => {
+        if (!drag) return; const t = tAt(e.clientX);
+        if (drag === 's') F.s = Math.min(t, F.e - F.step); else F.e = Math.max(t, F.s + F.step);
+        draw();
+      };
+      sh.addEventListener('pointermove', move);
+      sh.addEventListener('pointerup', () => { drag = null; });
+    });
+}
+
+// 추천 시간 자세히
+function openTop(i) {
+  const c = (S._best || [])[i]; if (!c) return;
+  const m = S.m, ev = everyone(), W = m.end - m.start;
+  const pos = (t) => ((t - m.start) / W * 100);
+  const marks = []; for (let t = Math.ceil(m.start / 120) * 120; t <= m.end; t += 120) marks.push(t);
+  const rows = ev.map((p) => {
+    const pr = p.pairsOf(c.date);
+    const ok = fullyCovers(pr, c.s, c.e);
+    return `<div class="tl-name ${ok ? '' : 'no'}">${ok ? ms('check', '') : ''}${esc(p.name)}</div>
+      <div class="tl-bar">${pr.map(([a, b]) => `<i style="left:${pos(Math.max(a, m.start))}%;width:${pos(Math.min(b, m.end)) - pos(Math.max(a, m.start))}%"></i>`).join('')}<span class="hl" style="left:${pos(c.s)}%;width:${pos(c.e) - pos(c.s)}%"></span></div>`;
+  }).join('');
+  const missing = (m.expected || []).filter((n) => !ev.some((p) => p.name === n));
+  openSheet(`${sheetHead(`${dateLabelDow(c.date)} ${hm(c.s)}~${hm(c.e)}`, `${ev.length}명 중 ${c.count}명 가능${missing.length ? ' · 아직 안 한 사람 ' + missing.length + '명' : ''}`)}
+    <div class="tl-grid"><div></div><div class="tl-scale">${marks.map((t) => `<span>${t / 60}</span>`).join('')}</div>${rows}</div>
+    <div class="stack" style="margin-top:16px">
+      ${isOwner() ? `<button class="btn big dark" data-act="confirm" data-v="${i}">${ms('campaign')}이 시간으로 확정하기</button>` : ''}
+      <button class="btn big primary" data-act="share" data-v="top:${i}">${ms('forum')}단톡방에 이 시간 알리기</button>
+      ${!isOwner() ? '<p class="hint" style="margin:0;text-align:center">확정은 모임을 만든 사람이 할 수 있어요</p>' : ''}
+    </div>`);
+}
+
+// 참여자
+function openPeople() {
+  const ev = everyone(), m = S.m;
+  const missing = (m.expected || []).filter((n) => !ev.some((p) => p.name === n));
+  openSheet(`${sheetHead(`참여 ${ev.length}명`, missing.length ? `아직 ${missing.length}명이 안 했어요` : '')}
+    <div class="stack">
+      ${ev.map((p) => {
+        const days = Object.values(p.avail || {}).filter((v) => v && v.length).length;
+        return `<div class="parse-item">${ms('check_circle', 'fill')}<b class="grow">${esc(p.name)}${p.me ? ' (나)' : ''}</b><span class="hint">${days}일 칠함</span>
+          ${isOwner() && !p.me ? `<button class="icon-btn plain" data-act="kick" data-v="${esc(p.id)}" aria-label="${esc(p.name)} 빼기">${ms('person_remove')}</button>` : ''}</div>`;
+      }).join('') || `<div class="empty">${emptyArt()}아직 아무도 없어요</div>`}
+      ${missing.length ? `<div class="label" style="margin-top:6px">아직 안 한 사람</div>
+        <div class="name-chips">${missing.map((n) => `<span class="chip-btn">${ms('hourglass_empty')}${esc(n)}</span>`).join('')}</div>
+        <button class="btn big primary" data-act="share" data-v="nudge">${ms('notifications_active')}콕 찌르기 (단톡방에 보내기)</button>` : ''}
+    </div>`);
+}
+
+// 카톡 글 붙여넣기
+function openPaste() {
+  if (!S.name) { openName(); return; }
+  let parsed = null;
+  openSheet(`${sheetHead('카톡 글로 채우기', '단톡방에 쓴 가능 시간을 그대로 붙여 넣어요')}
+    <div class="stack">
+      <textarea id="pasteIn" class="input" placeholder="예)&#10;토(11/28): 불가능&#10;일(11/29): 21:00~&#10;월요일 9시~14시 & 17시~&#10;12/3 목요일 20:00 이전" aria-label="붙여 넣을 글"></textarea>
+      <div class="row"><button class="btn line" data-p="clip">${ms('content_paste_go')}붙여넣기</button><button class="btn primary grow" data-p="read">${ms('auto_fix_high')}읽어 오기</button></div>
+      <div id="pasteOut" class="stack"></div>
+    </div>`, (sh) => {
+      sh.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-p]'); if (!b) return;
+        if (b.dataset.p === 'clip') { try { $('#pasteIn').value = await navigator.clipboard.readText(); } catch (err) { toast('길게 눌러 직접 붙여 넣어 주세요'); } return; }
+        if (b.dataset.p === 'read') {
+          parsed = parseKakao($('#pasteIn').value, S.m);
+          const keys = Object.keys(parsed.result).sort();
+          $('#pasteOut').innerHTML = keys.length || parsed.unknown.length ? `
+            <div class="label">이렇게 읽었어요</div>
+            <div class="parse-list">${keys.map((d) => `<div class="parse-item"><b>${dateLabelDow(d)}</b><span class="grow">${parsed.result[d].length ? parsed.result[d].map(([a, c]) => hm(a) + '~' + hm(c)).join(', ') : '안 돼요'}</span></div>`).join('')}
+            ${parsed.unknown.map((u) => `<div class="parse-item warn">${ms('help')}<span class="grow">못 읽었어요: ${esc(u)}</span></div>`).join('')}</div>
+            ${keys.length ? `<button class="btn big primary" data-p="apply">${ms('format_paint')}이대로 칠하기</button><p class="hint" style="margin:0">적힌 날짜만 바뀌어요. 칠한 뒤에도 칸을 눌러 고칠 수 있어요.</p>` : ''}`
+            : `<div class="parse-item warn">${ms('help')}날짜나 시간을 찾지 못했어요. "11/29 21:00~" 처럼 적어 보세요.</div>`;
+          return;
+        }
+        if (b.dataset.p === 'apply' && parsed) {
+          for (const [d, pr] of Object.entries(parsed.result)) S.mine[d] = pr;
+          closeSheet(); renderGrid(); afterPaint(); toast('칠했어요! 맞는지 한번 봐 주세요');
+        }
+      });
+    });
+}
+
+// 공유
+function statusText() {
+  const m = S.m, ev = everyone(), best = topCards() || [];
+  const missing = (m.expected || []).filter((n) => !ev.some((p) => p.name === n));
+  let t = `[우리 언제 만날까?] ${m.title}\n`;
+  t += `${ev.length}명 칠함${missing.length ? ` · 아직: ${missing.slice(0, 6).join(', ')}${missing.length > 6 ? ' 외' : ''}` : ''}\n`;
+  if (best[0]) t += `지금 1순위: ${dateLabelDow(best[0].date)} ${hm(best[0].s)}~${hm(best[0].e)} (${best[0].count}명)\n`;
+  return t;
+}
+function shareText(kind) {
+  const m = S.m;
+  if (kind === 'new') return `[우리 언제 만날까?] ${m.title}\n되는 시간만 칠해 주세요! (로그인 없음, 1분)\n`;
+  if (kind === 'confirm' && m.confirmed) return `[우리 언제 만날까?] ${m.title}\n시간이 정해졌어요: ${dateLabelDow(m.confirmed.date)} ${hm(m.confirmed.s)}~${hm(m.confirmed.e)}\n캘린더에 넣기는 링크에서!\n`;
+  if (kind === 'nudge') {
+    const ev = everyone(); const missing = (m.expected || []).filter((n) => !ev.some((p) => p.name === n));
+    return `[우리 언제 만날까?] ${m.title}\n${missing.join(', ')} 님, 시간 칠하기 아직이에요! 1분이면 돼요\n`;
+  }
+  if (kind && kind.startsWith('top:')) {
+    const c = (S._best || [])[+kind.slice(4)];
+    if (c) return `[우리 언제 만날까?] ${m.title}\n이 시간 어때요? ${dateLabelDow(c.date)} ${hm(c.s)}~${hm(c.e)} (${c.count}명 가능)\n`;
+  }
+  return statusText();
+}
+function openShare(kind) {
+  const m = S.m; const url = meetUrl(m.id); const text = shareText(kind);
+  const title = kind === 'new' ? '링크가 만들어졌어요!' : kind === 'nudge' ? '콕 찌르기' : kind === 'confirm' ? '정해진 시간 알리기' : '단톡방에 알리기';
+  openSheet(`${sheetHead(title, kind === 'new' ? '단톡방에 보내면 모두가 이름만 적고 칠할 수 있어요' : '누를 때마다 지금 현황으로 새로 만들어져요')}
+    <div class="stack">
+      <div class="parse-item" style="white-space:pre-wrap;align-items:flex-start;line-height:1.6">${esc(text)}${esc(url)}</div>
+      ${KAKAO_JS_KEY ? `<button class="btn big" data-sh="kakao" style="background:#FEE500;color:#191600">${ms('chat', 'fill')}카카오톡으로 보내기</button>` : ''}
+      ${navigator.share ? `<button class="btn big primary" data-sh="native">${ms('share')}${KAKAO_JS_KEY ? '다른 앱으로 보내기' : '카톡·문자·다른 앱으로 보내기'}</button>` : ''}
+      <div class="row"><button class="btn grow" data-sh="copytext">${ms('content_copy')}글 복사</button><button class="btn grow" data-sh="copylink">${ms('link')}링크만 복사</button></div>
+      ${kind === 'new' ? `<button class="btn big line" data-close>${ms('format_paint')}내 시간 먼저 칠하기</button>` : ''}
+    </div>`, (sh) => {
+      sh.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-sh]'); if (!b) return;
+        const k = b.dataset.sh;
+        if (k === 'kakao') { const ok = await kakaoShare(text, url, kind === 'new' || kind === 'nudge' ? '시간 칠하러 가기' : '현황 보기'); if (!ok) toast('카카오톡을 열지 못했어요. 글 복사를 써 주세요'); return; }
+        if (k === 'native') { try { await navigator.share({ title: m.title, text, url }); } catch (err) {} return; }
+        if (k === 'copytext') { await copy(text + url); toast('복사했어요. 단톡방에 붙여 넣어 주세요'); return; }
+        if (k === 'copylink') { await copy(url); toast('링크를 복사했어요'); }
+      });
+    });
+}
+async function kakaoShare(text, url, btn) {
+  try {
+    if (!window.Kakao) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://t1.kakaocdn.net/kakao_js_sdk/2.8.2/kakao.min.js'; s.crossOrigin = 'anonymous'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    if (!Kakao.isInitialized()) Kakao.init(KAKAO_JS_KEY);
+    Kakao.Share.sendDefault({ objectType: 'text', text: text.slice(0, 190), link: { mobileWebUrl: url, webUrl: url }, buttonTitle: btn });
+    return true;
+  } catch (e) { console.error(e); S.store.logError('kakao: ' + (e.message || e), 'kakao'); return false; }
+}
+async function copy(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) {
+    const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e2) {} ta.remove(); return true;
+  }
+}
+
+// 설정
+function openSettings() {
+  const inMeet = S.page === 'meet' && S.m;
+  openSheet(`${sheetHead('설정')}
+    <div class="set-group">
+      <div class="label">${ms('contrast')}화면 밝기</div>
+      <div class="seg light" style="display:flex">${[['light', '밝게'], ['dark', '어둡게'], ['system', '기기 따라']].map(([v, l]) => `<button style="flex:1" class="${prefs.theme === v ? 'on' : ''}" data-set="theme" data-v="${v}" aria-pressed="${prefs.theme === v}">${l}</button>`).join('')}</div>
+    </div>
+    <div class="set-group">
+      <div class="label">${ms('format_size')}글자 크기</div>
+      <div class="seg light" style="display:flex">${[['m', '보통'], ['l', '크게'], ['xl', '아주 크게']].map(([v, l]) => `<button style="flex:1" class="${prefs.size === v ? 'on' : ''}" data-set="size" data-v="${v}" aria-pressed="${prefs.size === v}">${l}</button>`).join('')}</div>
+    </div>
+    ${inMeet ? `<div class="set-group">
+      <div class="label">${ms('event')}이 모임</div>
+      <button class="btn" data-act="name" style="justify-content:flex-start">${ms('badge')}내 이름 바꾸기 <span class="hint" style="margin-left:auto">${esc(S.name || '없음')}</span></button>
+      ${isOwner() ? `<button class="btn" data-act="editMeet" style="justify-content:flex-start">${ms('edit')}모임 이름·설명·참여자 고치기</button>` : ''}
+      <button class="btn" data-act="copyLink" style="justify-content:flex-start">${ms('link')}모임 링크 복사</button>
+      ${isOwner() ? '<p class="hint" style="margin:0">이 기기에서 만든 모임이라 고치기와 확정을 할 수 있어요.</p>' : ''}
+    </div>` : ''}
+    <div class="set-group">
+      <button class="btn" data-act="install" style="justify-content:flex-start">${ms('install_mobile')}홈 화면에 앱으로 설치</button>
+      <div class="maker"><img src="img/icon-192.png" alt=""><div class="grow"><div style="font-weight:700">우리 언제 만날까?</div><div class="hint">무료로 마음껏 쓰세요 · 만든 사람 현우</div></div></div>
+      <button class="btn primary" data-act="shareApp">${ms('favorite', 'fill')}이 앱을 지인에게 알리기</button>
+      <p class="hint" style="margin:0;text-align:center">${APP_VERSION}${S.store && S.store.mode === 'local' ? ' · 체험 모드 (이 기기 안에서만 저장돼요)' : ''}</p>
+    </div>`);
+}
+function openEditMeet() {
+  const m = S.m;
+  openSheet(`${sheetHead('모임 고치기')}
+    <div class="stack">
+      <label class="field"><span class="label">모임 이름</span><input id="eTitle" class="input" maxlength="40" value="${esc(m.title)}"></label>
+      <label class="field"><span class="label">한 줄 설명</span><input id="eDesc" class="input" maxlength="60" value="${esc(m.desc || '')}"></label>
+      <label class="field"><span class="label">누가 오나요? <span class="hint" style="font-weight:400">쉼표로 나눠 적기</span></span><input id="eNames" class="input" value="${esc((m.expected || []).join(', '))}"></label>
+      <button class="btn big primary" data-act="saveMeet">${ms('check')}저장</button>
+    </div>`);
+}
+
+// 확정 · 캘린더
+async function confirmTop(i) {
+  const c = (S._best || [])[i]; if (!c) return;
+  try { await S.store.updateMeeting(S.m.id, { confirmed: { date: c.date, s: c.s, e: c.e } }); closeSheet(); toast('확정했어요! 단톡방에 알려 주세요'); setTimeout(() => openShare('confirm'), 400); }
+  catch (e) { toast('확정하지 못했어요'); S.store.logError('confirm: ' + e.message, 'confirm'); }
+}
+function downloadIcs() {
+  const m = S.m, c = m.confirmed; if (!c) return;
+  const blob = new Blob([icsFor(m.title, m.desc, c.date, c.s, c.e, meetUrl(m.id))], { type: 'text/calendar;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${m.title.replace(/[\\/:*?"<>|]/g, '')}.ics`;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  toast('캘린더 파일을 받았어요. 열면 일정이 들어가요');
+}
+
+// ════════════════════════════════════════════
+// 4. 누르기 처리 (한곳에서)
+// ════════════════════════════════════════════
+document.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-close]')) { closeSheet(); return; }
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act, v = el.dataset.v;
+  const d = S.draft;
+  switch (act) {
+    case 'settings': openSettings(); break;
+    case 'tag': d.tag = d.tag === v ? '' : v; renderTags(); if (!d.title.trim() && d.tag) $('#fTitle').placeholder = `예: ${d.tag} 모임`; break;
+    case 'month': d.month = Math.max(0, Math.min(12, d.month + (+v))); renderCal(); break;
+    case 'day': d.dates.has(v) ? d.dates.delete(v) : d.dates.add(v); renderCal(); break;
+    case 'quick': {
+      const now = new Date();
+      if (v === 'clear') d.dates.clear();
+      else if (v === '7') for (let i = 0; i < 7; i++) d.dates.add(ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + i)));
+      else if (v === 'weekend') { for (let i = 0; i < 7; i++) { const x = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i); if (x.getDay() === 0 || x.getDay() === 6) d.dates.add(ymd(x)); } }
+      d.month = 0; renderCal(); break;
+    }
+    case 'unit': d.unit = +v; renderOpts(); break;
+    case 'fine': d.fine = !d.fine; renderOpts(); break;
+    case 'step': d.step = +v; renderOpts(); break;
+    case 'addName': addName(); break;
+    case 'delName': d.names.splice(+v, 1); renderNames(); break;
+    case 'create': createMeeting(el); break;
+    case 'vunit': S.view.unit = +v; renderGrid(); break;
+    case 'overlay': S.view.overlay = !overlayOn(); renderGrid(); break;
+    case 'name': openName(); break;
+    case 'saveName': saveName(); break;
+    case 'top': openTop(+v); break;
+    case 'people': openPeople(); break;
+    case 'paste': openPaste(); break;
+    case 'share': openShare(v); break;
+    case 'confirm': confirmTop(+v); break;
+    case 'unconfirm': try { await S.store.updateMeeting(S.m.id, { confirmed: null }); toast('확정을 풀었어요'); } catch (err) { toast('풀지 못했어요'); } break;
+    case 'ics': downloadIcs(); break;
+    case 'copyLink': await copy(meetUrl(S.m.id)); toast('링크를 복사했어요'); break;
+    case 'editMeet': openEditMeet(); break;
+    case 'saveMeet': {
+      const title = $('#eTitle').value.trim().slice(0, 40); if (!title) { toast('이름을 적어 주세요'); return; }
+      const expected = $('#eNames').value.split(/[,\n]+/).map((x) => x.trim().slice(0, 20)).filter(Boolean).slice(0, 50);
+      try { await S.store.updateMeeting(S.m.id, { title, desc: $('#eDesc').value.trim().slice(0, 60), expected }); closeSheet(); toast('고쳤어요'); }
+      catch (err) { toast('고치지 못했어요'); }
+      break;
+    }
+    case 'kick': {
+      if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.innerHTML = `<span style="font-size:var(--fs-1);font-weight:700;color:#B3412E">정말 뺄까요?</span>`; el.style.width = 'auto'; return; }
+      try { await S.store.removePerson(S.m.id, v); closeSheet(); toast('뺐어요'); } catch (err) { toast('빼지 못했어요'); }
+      break;
+    }
+    case 'install':
+      if (S.installEvt) { S.installEvt.prompt(); S.installEvt = null; }
+      else toast(/iphone|ipad/i.test(navigator.userAgent) ? '사파리 아래 공유 단추 → "홈 화면에 추가"를 눌러 주세요' : '브라우저 메뉴에서 "앱 설치" 또는 "홈 화면에 추가"를 눌러 주세요');
+      break;
+    case 'shareApp': {
+      const t = '모임 시간 맞출 때 써 봐요! 로그인 없이 링크 하나로, 되는 시간만 칠하면 모두 되는 시간을 찾아 줘요.';
+      if (navigator.share) { try { await navigator.share({ title: '우리 언제 만날까?', text: t, url: appUrl() }); } catch (err) {} }
+      else { await copy(t + ' ' + appUrl()); toast('복사했어요'); }
+      break;
+    }
+  }
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-set]'); if (!b) return;
+  prefs[b.dataset.set] = b.dataset.v; savePrefs();
+  b.parentElement.querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+
+function emptyArt() {
+  return `<svg viewBox="0 0 84 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="14" y="14" width="44" height="40" rx="8" fill="var(--mint)" stroke="var(--primary)"/>
+    <path d="M14 26h44M26 9v9M46 9v9" stroke="var(--primary)"/>
+    <rect x="22" y="33" width="8" height="7" rx="2" fill="var(--heat2)" stroke="none"/><rect x="34" y="33" width="8" height="7" rx="2" fill="var(--heat3)" stroke="none"/><rect x="46" y="33" width="6" height="7" rx="2" fill="var(--heat1)" stroke="none"/>
+    <path d="M68 12l2 4 4 1-3 3 1 4-4-2-4 2 1-4-3-3 4-1z" fill="var(--gold-bright)" stroke="none"/>
+    <circle cx="72" cy="40" r="2" fill="var(--gold-bright)" stroke="none"/><circle cx="8" cy="30" r="1.5" fill="var(--gold-bright)" stroke="none"/>
+  </svg>`;
+}

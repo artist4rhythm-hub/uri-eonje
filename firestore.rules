@@ -1,0 +1,69 @@
+rules_version = '2';
+// 우리 언제 만날까? — Firestore 보안 규칙 v1
+// v1 (2026-11-28): 처음 만듦.
+//  · 모든 사용자는 눈에 안 보이는 '익명 로그인'으로 들어와요.
+//  · 모임은 링크(긴 무작위 주소)를 아는 사람만 열 수 있고, 목록으로 훑어볼 수는 없어요.
+//  · 모임 고치기·확정은 만든 사람만, 내 칠하기는 나만 고칠 수 있어요.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function str(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+    function meetingFields() {
+      return ['title', 'desc', 'tag', 'dates', 'start', 'end', 'unit', 'fine', 'step', 'expected', 'confirmed', 'owner', 'v', 'createdAt', 'updatedAt'];
+    }
+    function validMeeting(d) {
+      return d.keys().hasOnly(meetingFields())
+        && str(d.title, 1, 40)
+        && (!('desc' in d) || str(d.desc, 0, 60))
+        && (!('tag' in d) || str(d.tag, 0, 10))
+        && d.dates is list && d.dates.size() >= 1 && d.dates.size() <= 31
+        && d.start is int && d.end is int && d.start >= 0 && d.end <= 1440 && d.end > d.start
+        && d.unit in [30, 60]
+        && d.fine is bool
+        && d.step in [0, 1, 5, 10]
+        && (!('expected' in d) || (d.expected is list && d.expected.size() <= 50))
+        && (!('confirmed' in d) || d.confirmed == null || d.confirmed is map);
+    }
+
+    match /meetings/{meetingId} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.owner == request.auth.uid
+        && validMeeting(request.resource.data);
+      allow update: if signedIn()
+        && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == resource.data.owner
+        && request.resource.data.dates == resource.data.dates
+        && validMeeting(request.resource.data);
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+
+      match /people/{uid} {
+        allow read: if true;
+        allow create, update: if signedIn()
+          && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/meetings/$(meetingId))
+          && request.resource.data.keys().hasOnly(['name', 'avail', 'updatedAt'])
+          && str(request.resource.data.name, 1, 20)
+          && request.resource.data.avail is map
+          && request.resource.data.avail.size() <= 31;
+        allow delete: if signedIn()
+          && (request.auth.uid == uid
+              || get(/databases/$(database)/documents/meetings/$(meetingId)).data.owner == request.auth.uid);
+      }
+    }
+
+    // 오류 알림판: 사용자 화면의 오류만 모아요 (입력한 자료는 보내지 않음). 읽기는 Firebase 콘솔에서만.
+    match /errors/{errorId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['msg', 'src', 'at', 'ua', 'ver'])
+        && str(request.resource.data.msg, 0, 500);
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
