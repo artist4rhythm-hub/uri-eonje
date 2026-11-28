@@ -1,4 +1,7 @@
-// 우리 언제 만날까? — 화면과 동작 v1
+// 우리 언제 만날까? — 화면과 동작 v1.2
+// v1.2 (2026-11-28): 첫 화면에 앱 소개(완성 화면 예시·3단계 안내) 추가, 모임 열기를 3단계로 나눔
+//                    (무슨 모임 / 언제: 기간·콕콕 / 몇 시: 시간 정하기·하루 종일), 종류 아이콘은 줄바꿈으로 다 보이게,
+//                    예시 문구를 일반적인 것으로, 바닥 글은 'artist4rhythm'만
 // v1 (2026-11-28): 처음 만듦. 모임 만들기 · 칠하기(끌어서 여러 칸) · 현황(진하기 3단계 + 점) · 추천 TOP3 · 사람별 막대
 //                  · 세부 시간(길게 눌러 10/5/1분) · 카톡 글 붙여넣기 · 단톡방 현황 카드 · 확정 · 캘린더 파일 · 설정
 import { createStore } from './store.js';
@@ -59,7 +62,8 @@ function route() {
   const app = $('#app');
   app.hidden = false;
   if (m) openMeeting(m[1], /[?&]new=1/.test(h));
-  else renderHome();
+  else if (/^new/.test(h)) renderWizard();
+  else renderIntro();
   window.scrollTo(0, 0);
 }
 
@@ -72,19 +76,24 @@ function toast(msg) {
 }
 
 // ════════════════════════════════════════════
-// 1. 만들기 화면
+// 1-가. 첫 화면 (이 앱이 뭘 하는지 한눈에)
 // ════════════════════════════════════════════
-function newDraft() {
-  return { title: '', desc: '', tag: '', dates: new Set(), start: 18 * 60, end: 24 * 60, unit: 30, fine: true, step: 5, names: [], month: 0 };
-}
-
-function renderHome() {
-  S.page = 'home';
-  if (!S.draft) S.draft = newDraft();
-  const d = S.draft;
+const DEMO = [ // 5일 × 4줄 데모 격자: 숫자 = 되는 사람 수(4명 중)
+  [1, 0, 2, 1, 0],
+  [2, 1, 3, 2, 1],
+  [2, 3, 4, 3, 1],
+  [1, 2, 3, 2, 0]
+];
+function renderIntro() {
+  S.page = 'intro';
   const recent = LS.get('ue.recent', []);
   const app = $('#app');
   app.className = 'app home-bg';
+  const cell = (n, r, c) => {
+    const lv = n >= 4 ? 3 : n >= 2 ? 2 : n >= 1 ? 1 : 0;
+    return `<span class="dc ${n >= 4 ? 'best' : ''}" style="--c:var(--heat${lv});--d:${((r * 5 + c) * 0.12).toFixed(2)}s">${n >= 4 ? ms('star', 'fill') : ''}${'<i></i>'.repeat(n)}</span>`;
+  };
+  const rowsHtml = DEMO.map((row, r) => `<em>${['오후 6시', '7시', '8시', '9시'][r]}</em>` + row.map((n, c) => cell(n, r, c)).join('')).join('');
   app.innerHTML = `
   <div class="hero">
     <div class="blob b1" aria-hidden="true"></div><div class="blob b2" aria-hidden="true"></div>
@@ -92,84 +101,152 @@ function renderHome() {
       <div class="brand grow"><img class="brand-mark" src="img/icon.svg" alt="">우리 언제 만날까?</div>
       <button class="icon-btn" data-act="settings" aria-label="설정">${ms('settings')}</button>
     </header>
-    <section class="section stack" style="position:relative;padding:18px 22px 0">
-      <span class="chip-btn" style="align-self:flex-start;background:var(--card);box-shadow:var(--shadow-s)">${ms('bolt')}가입·로그인 없이 바로</span>
-      <h1 class="make-title">무슨 모임이에요?</h1>
-      <input id="fTitle" class="big-input" maxlength="40" placeholder="예: 성탄공연 첫 모임" value="${esc(d.title)}" aria-label="모임 이름">
-      <div class="tags" id="tags" role="group" aria-label="모임 종류"></div>
-      <input id="fDesc" class="input" maxlength="60" placeholder="한 줄 설명 (선택) · 예: 곡 선정과 컨셉 나누기" value="${esc(d.desc)}" aria-label="한 줄 설명">
+    <section class="intro-top">
+      <h1 class="intro-title">되는 시간만 칠하면,<br><span>모두 되는 시간</span>을 찾아 드려요</h1>
+      <p class="intro-sub">단톡방에서 "언제 돼요?" 하나하나 묻지 마세요. 링크 하나 보내면 끝이에요.</p>
     </section>
   </div>
-  <section class="section stack" style="padding:24px 22px 0">
-    <div class="cal-head">
-      <span class="label grow">어느 날 중에서? <span class="hint" id="dateCount" style="font-weight:500"></span></span>
-      <button class="icon-btn plain" data-act="month" data-v="-1" aria-label="이전 달">${ms('chevron_left')}</button>
-      <b id="monthLabel" style="font-size:var(--fs-3);min-width:76px;text-align:center"></b>
-      <button class="icon-btn plain" data-act="month" data-v="1" aria-label="다음 달">${ms('chevron_right')}</button>
+  <section class="section" style="padding:6px 20px 0">
+    <div class="demo card" aria-label="완성 화면 예시: 여러 사람이 칠한 칸 중 가장 진한 칸이 모두 되는 시간이에요">
+      <div class="demo-head">
+        <div class="grow"><div style="font-weight:700;font-size:var(--fs-3)">동아리 정기 모임</div><div class="hint">4명이 칠했어요 · 예시 화면</div></div>
+        <div class="faces" aria-hidden="true"><span class="face">민</span><span class="face" style="background:var(--peach)">준</span><span class="face" style="background:var(--heat1)">서</span><span class="face" style="background:#B9DCCB">하</span></div>
+      </div>
+      <div class="demo-grid" aria-hidden="true">
+        <span></span>${['월', '화', '수', '목', '금'].map((d) => `<b>${d}</b>`).join('')}
+        ${rowsHtml}
+      </div>
+      <div class="demo-badge">${ms('auto_awesome', 'fill')}<span><b>수요일 저녁 8시</b> · 4명 모두 가능!</span></div>
     </div>
-    <div class="tags">
-      <button class="chip-btn" data-act="quick" data-v="7">${ms('date_range')}오늘부터 7일</button>
-      <button class="chip-btn" data-act="quick" data-v="weekend">${ms('weekend')}이번 주말</button>
-      <button class="chip-btn" data-act="quick" data-v="clear">${ms('backspace')}다 지우기</button>
+  </section>
+  <section class="section" style="padding:22px 20px 0">
+    <ol class="how">
+      <li><span class="how-n">1</span><div><b>모임 열기</b><span>이름, 날짜, 시간 범위만 정해요</span></div>${ms('edit_calendar')}</li>
+      <li><span class="how-n">2</span><div><b>링크를 단톡방에</b><span>카톡·문자 어디든. 받은 사람은 이름만 적어요</span></div>${ms('forum')}</li>
+      <li><span class="how-n">3</span><div><b>칠하면 끝</b><span>진하기와 점으로 현황이 보이고, 가장 좋은 시간을 골라 줘요</span></div>${ms('auto_awesome')}</li>
+    </ol>
+    <div class="feat">
+      <span>${ms('lock_open')}가입·로그인 없음</span><span>${ms('content_paste')}카톡 글 붙여넣기</span><span>${ms('timer')}1분 단위까지</span><span>${ms('calendar_add_on')}내 캘린더에 넣기</span>
     </div>
-    <div class="cal" id="cal"></div>
   </section>
-  <section class="section stack" style="padding:24px 22px 0">
-    <div class="label" style="justify-content:space-between"><span>몇 시 사이? <span class="hint" style="font-weight:400">양 끝을 당겨요</span></span><span id="timeText" style="color:var(--primary)"></span></div>
-    <div class="range" id="range">
-      <div class="track"></div><div class="fill" id="rangeFill"></div>
-      <input type="range" id="rStart" min="0" max="1440" step="30" value="${d.start}" aria-label="시작 시간">
-      <input type="range" id="rEnd" min="0" max="1440" step="30" value="${d.end}" aria-label="끝 시간">
-    </div>
-    <div class="range-scale"><span>밤 12시</span><span>오전 6시</span><span>낮 12시</span><span>오후 6시</span><span>밤 12시</span></div>
-  </section>
-  <section class="section" style="padding:22px 18px 0">
-    <div class="opt-box" id="opts"></div>
-  </section>
-  <section class="section stack" style="padding:22px 22px 0">
-    <label class="label" for="fName">누가 오나요? <span class="hint" style="font-weight:400">(선택 · 아직 안 한 사람을 알려 줘요)</span></label>
-    <div class="row"><input id="fName" class="input grow" maxlength="20" placeholder="이름 적고 Enter"><button class="btn small" data-act="addName">${ms('add')}더하기</button></div>
-    <div class="name-chips" id="nameChips"></div>
-  </section>
-  ${recent.length ? `<section class="section stack" style="padding:28px 22px 0">
+  ${recent.length ? `<section class="section stack" style="padding:26px 20px 0">
     <div class="label">${ms('history')}최근 모임</div>
     <div class="recent">${recent.slice(0, 5).map((r) => `<a href="#/m/${esc(r.id)}"><div class="recent-item">${ms('event_available')}<div class="grow" style="min-width:0"><div style="font-weight:600;font-size:var(--fs-3)">${esc(r.title)}</div><div class="hint">${new Date(r.at).toLocaleDateString('ko-KR')} 에 열어 봄</div></div>${ms('chevron_right')}</div></a>`).join('')}</div>
   </section>` : ''}
-  <p class="hint" style="text-align:center;padding:28px 22px 8px">무료로 마음껏 쓰세요 · 만든 사람 현우</p>`;
-  renderDock(`<button class="btn big dark pill grow" data-act="create">${ms('link')}링크 만들고 보내기</button>`);
-  renderTags(); renderCal(); renderTime(); renderOpts(); renderNames();
+  <p class="foot">무료로 마음껏 쓰세요 <span>· artist4rhythm</span></p>`;
+  renderDock(`<a class="btn big dark pill grow" href="#/new" style="text-decoration:none">${ms('add_circle')}모임 열기</a>`);
+}
+
+// ════════════════════════════════════════════
+// 1-나. 모임 열기 (3단계)
+// ════════════════════════════════════════════
+function newDraft() {
+  return { step: 1, title: '', desc: '', tag: '', dmode: 'range', rs: null, re: null, picks: new Set(), month: 0,
+    tmode: 'set', preset: 'eve', start: 18 * 60, end: 24 * 60, unit: 30, fine: true, fstep: 5, names: [] };
+}
+const PRESETS = [['morning', '오전', 9 * 60, 12 * 60], ['day', '낮', 12 * 60, 18 * 60], ['eve', '저녁', 18 * 60, 24 * 60], ['work', '아침~저녁', 9 * 60, 18 * 60], ['custom', '직접 정하기', null, null]];
+function draftDates(d) {
+  if (d.dmode === 'pick') return [...d.picks].sort();
+  if (!d.rs) return [];
+  const a = parseYmd(d.rs), b = parseYmd(d.re || d.rs), out = [];
+  for (let x = new Date(a); x <= b && out.length < 31; x.setDate(x.getDate() + 1)) out.push(ymd(x));
+  return out;
+}
+function draftWhen(d) {
+  const ds = draftDates(d);
+  if (!ds.length) return '아직 안 골랐어요';
+  if (d.dmode === 'range' || ds.length === 1) return ds.length === 1 ? dateLabelDow(ds[0]) : `${dateLabelDow(ds[0])} ~ ${dateLabelDow(ds[ds.length - 1])} · ${ds.length}일`;
+  return `${ds.slice(0, 3).map(dateLabelDow).join(', ')}${ds.length > 3 ? ` 외 ${ds.length - 3}일` : ''} · ${ds.length}일`;
+}
+const draftTime = (d) => d.tmode === 'all' ? '하루 종일 (시간 제한 없음)' : `${hmKo(d.start)} ~ ${hmKo(d.end)}`;
+
+function renderWizard() {
+  S.page = 'new';
+  if (!S.draft) S.draft = newDraft();
+  const d = S.draft;
+  const app = $('#app');
+  app.className = 'app home-bg';
+  const titles = ['무슨 모임이에요?', '언제쯤 모일까요?', '몇 시 사이로 할까요?'];
+  app.innerHTML = `
+  <header class="head">
+    <button class="icon-btn" data-act="wback" aria-label="${d.step === 1 ? '첫 화면으로' : '이전 단계'}">${ms('arrow_back')}</button>
+    <div class="grow">
+      <div class="hint" style="font-weight:600">모임 열기 · ${d.step}/3단계</div>
+      <div class="progress" aria-hidden="true">${[1, 2, 3].map((i) => `<i class="${i <= d.step ? 'on' : ''}"></i>`).join('')}</div>
+    </div>
+    <button class="icon-btn" data-act="settings" aria-label="설정">${ms('settings')}</button>
+  </header>
+  <section class="section" style="padding:14px 20px 0">
+    <h1 class="make-title">${titles[d.step - 1]}</h1>
+    <div id="wbody" class="stack" style="margin-top:16px"></div>
+  </section>`;
+  if (d.step === 1) renderStep1(); else if (d.step === 2) renderStep2(); else renderStep3();
+  renderDock(d.step < 3
+    ? `<button class="btn big white" data-act="wback" style="flex:none;padding:0 18px">${d.step === 1 ? '처음으로' : '이전'}</button><button class="btn big dark grow" data-act="wnext">다음 ${ms('arrow_forward')}</button>`
+    : `<button class="btn big white" data-act="wback" style="flex:none;padding:0 18px">이전</button><button class="btn big primary grow" data-act="create">${ms('link')}링크 만들기</button>`);
+}
+
+function renderStep1() {
+  const d = S.draft;
+  $('#wbody').innerHTML = `
+    <div class="step-card">
+      <label class="step-label" for="fTitle">${ms('edit')}모임 이름</label>
+      <input id="fTitle" class="big-input" maxlength="40" placeholder="예: 동아리 정기 모임" value="${esc(d.title)}">
+    </div>
+    <div class="step-card">
+      <div class="step-label">${ms('category')}어떤 모임인가요? <span class="opt">(선택)</span></div>
+      <div class="tag-grid" id="tags" role="group" aria-label="모임 종류"></div>
+    </div>
+    <div class="step-card">
+      <label class="step-label" for="fDesc">${ms('notes')}한 줄 설명 <span class="opt">(선택)</span></label>
+      <input id="fDesc" class="input" maxlength="60" placeholder="예: 다음 달 활동 계획 세우기" value="${esc(d.desc)}">
+    </div>`;
+  renderTags();
   $('#fTitle').addEventListener('input', (e) => { d.title = e.target.value; });
+  $('#fTitle').addEventListener('keydown', (e) => { if (e.key === 'Enter') wizardNext(); });
   $('#fDesc').addEventListener('input', (e) => { d.desc = e.target.value; });
-  const fn = $('#fName');
-  fn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addName(); } });
-  const rs = $('#rStart'), re = $('#rEnd');
-  const onRange = (which) => {
-    let a = +rs.value, b = +re.value;
-    if (b - a < 60) { if (which === 's') { a = Math.min(a, 1380); b = a + 60; } else { b = Math.max(b, 60); a = b - 60; } }
-    rs.value = a; re.value = b; d.start = a; d.end = b; renderTime();
-  };
-  rs.addEventListener('input', () => onRange('s'));
-  re.addEventListener('input', () => onRange('e'));
 }
-
-function renderDock(html, wide) {
-  let dock = $('#dock');
-  if (!dock) { dock = document.createElement('div'); dock.id = 'dock'; dock.className = 'dock'; document.body.appendChild(dock); }
-  dock.classList.toggle('wide', !!wide);
-  dock.hidden = !html.trim();
-  dock.innerHTML = `<div class="dock-inner" style="flex-direction:column;gap:0"><div class="row">${html}</div></div>`;
-}
-
 function renderTags() {
   const d = S.draft;
-  $('#tags').innerHTML = TAGS.map(([ic, lb]) => `<button class="chip-btn ${d.tag === lb ? 'on' : ''}" data-act="tag" data-v="${lb}" aria-pressed="${d.tag === lb}">${ms(ic)}${lb}</button>`).join('');
+  $('#tags').innerHTML = TAGS.map(([ic, lb]) => `<button class="tag-tile ${d.tag === lb ? 'on' : ''}" data-act="tag" data-v="${lb}" aria-pressed="${d.tag === lb}">${ms(ic)}<span>${lb}</span></button>`).join('');
 }
 
+function renderStep2() {
+  const d = S.draft;
+  $('#wbody').innerHTML = `
+    <div class="step-card">
+      <div class="step-label">${ms('date_range')}어떻게 고를까요?</div>
+      <div class="mode-cards" role="group" aria-label="날짜 고르는 방법">
+        <button class="mode ${d.dmode === 'range' ? 'on' : ''}" data-act="dmode" data-v="range" aria-pressed="${d.dmode === 'range'}">${ms('date_range')}<b>기간으로</b><span>며칠부터 며칠까지</span></button>
+        <button class="mode ${d.dmode === 'pick' ? 'on' : ''}" data-act="dmode" data-v="pick" aria-pressed="${d.dmode === 'pick'}">${ms('touch_app')}<b>날짜 콕콕</b><span>원하는 날만 골라서</span></button>
+      </div>
+      <div class="quick">
+        <button class="chip-btn" data-act="quick" data-v="thisweek">이번 주</button>
+        <button class="chip-btn" data-act="quick" data-v="nextweek">다음 주</button>
+        <button class="chip-btn" data-act="quick" data-v="7">오늘부터 7일</button>
+        <button class="chip-btn" data-act="quick" data-v="weekend">이번 주말</button>
+        <button class="chip-btn" data-act="quick" data-v="clear">${ms('backspace')}지우기</button>
+      </div>
+    </div>
+    <div class="step-card">
+      <div class="cal-head">
+        <span class="step-label grow" style="margin:0">${ms('calendar_month')}달력</span>
+        <button class="icon-btn plain" data-act="month" data-v="-1" aria-label="이전 달">${ms('chevron_left')}</button>
+        <b id="monthLabel" style="font-size:var(--fs-3);min-width:84px;text-align:center"></b>
+        <button class="icon-btn plain" data-act="month" data-v="1" aria-label="다음 달">${ms('chevron_right')}</button>
+      </div>
+      <div class="hint" id="calHint" style="margin:2px 0 0 26px;font-weight:600;color:var(--primary)"></div>
+      <div class="cal" id="cal" style="margin-top:8px"></div>
+    </div>
+    <div class="sum-pill" id="whenSum"></div>`;
+  renderCal();
+}
 function renderCal() {
   const d = S.draft;
   const now = new Date(); const today = ymd(now);
   const base = new Date(now.getFullYear(), now.getMonth() + d.month, 1);
   $('#monthLabel').textContent = `${base.getFullYear()}년 ${base.getMonth() + 1}월`;
+  const sel = new Set(draftDates(d));
   const first = base.getDay();
   const days = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
   let html = DOW.map((w, i) => `<div class="dow ${i === 0 ? 'sun' : ''}">${w}</div>`).join('');
@@ -177,31 +254,93 @@ function renderCal() {
   for (let i = 1; i <= days; i++) {
     const key = ymd(new Date(base.getFullYear(), base.getMonth(), i));
     const past = key < today;
-    const on = d.dates.has(key);
-    html += `<button class="day ${on ? 'on' : ''} ${past ? 'past' : ''} ${key === today ? 'today' : ''}" ${past ? 'disabled' : ''} data-act="day" data-v="${key}" aria-pressed="${on}" aria-label="${base.getMonth() + 1}월 ${i}일">${i}</button>`;
+    const on = sel.has(key);
+    let cls = on ? 'on' : '';
+    if (d.dmode === 'range' && on && sel.size > 1) cls = key === d.rs ? 'on r-start' : key === (d.re || d.rs) ? 'on r-end' : 'in';
+    html += `<button class="day ${cls} ${past ? 'past' : ''} ${key === today ? 'today' : ''}" ${past ? 'disabled' : ''} data-act="day" data-v="${key}" aria-pressed="${on}" aria-label="${base.getMonth() + 1}월 ${i}일">${i}</button>`;
   }
   $('#cal').innerHTML = html;
-  $('#dateCount').textContent = d.dates.size ? `${d.dates.size}일 고름` : '눌러서 고르기';
+  $('#calHint').textContent = d.dmode === 'pick' ? '원하는 날을 모두 눌러요' : !d.rs ? '시작 날짜를 눌러요' : !d.re ? '끝 날짜를 눌러요 (하루면 다음으로)' : '다시 누르면 새로 골라요';
+  $('#whenSum').innerHTML = `${ms('event')}<span>${draftWhen(d)}</span>`;
 }
 
+function renderStep3() {
+  const d = S.draft;
+  const ds = draftDates(d);
+  $('#wbody').innerHTML = `
+    <div class="step-card">
+      <div class="step-label">${ms('schedule')}시간 범위</div>
+      <div class="mode-cards" role="group" aria-label="시간 범위">
+        <button class="mode ${d.tmode === 'set' ? 'on' : ''}" data-act="tmode" data-v="set" aria-pressed="${d.tmode === 'set'}">${ms('schedule')}<b>시간 정하기</b><span>이 시간 안에서만 칠해요</span></button>
+        <button class="mode ${d.tmode === 'all' ? 'on' : ''}" data-act="tmode" data-v="all" aria-pressed="${d.tmode === 'all'}">${ms('all_inclusive')}<b>하루 종일</b><span>시간 제한 없이</span></button>
+      </div>
+      <div id="timeBox"></div>
+    </div>
+    <div class="step-card">
+      <div class="step-label">${ms('grid_view')}칠하는 칸</div>
+      <div class="opt-box" id="opts" style="padding:0;background:none"></div>
+    </div>
+    <div class="step-card">
+      <label class="step-label" for="fName">${ms('group')}누가 오나요? <span class="opt">(선택 · 아직 안 한 사람을 알려 줘요)</span></label>
+      <div class="row"><input id="fName" class="input grow" maxlength="20" placeholder="이름 적고 Enter"><button class="btn small" data-act="addName">${ms('add')}더하기</button></div>
+      <div class="name-chips" id="nameChips" style="margin-top:8px"></div>
+    </div>
+    <div class="summary">
+      <div class="label" style="color:inherit">${ms('fact_check')}이렇게 열어요</div>
+      <div class="sum-row">${ms('edit')}<b>${esc(d.title || (d.tag ? d.tag + ' 모임' : ''))}</b></div>
+      <div class="sum-row">${ms('event')}<span>${draftWhen(d)}</span></div>
+      <div class="sum-row" id="sumTime">${ms('schedule')}<span>${draftTime(d)}</span></div>
+    </div>`;
+  renderTimeBox(); renderOpts(); renderNames();
+  void ds;
+  const fn = $('#fName');
+  fn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addName(); } });
+}
+function renderTimeBox() {
+  const d = S.draft;
+  const box = $('#timeBox');
+  if (d.tmode === 'all') { box.innerHTML = `<p class="hint" style="margin:12px 2px 0">0시부터 24시까지 모두 칠할 수 있어요. 칸이 많아서 1시간 칸을 추천해요.</p>`; updateSumTime(); return; }
+  box.innerHTML = `
+    <div class="quick" style="margin-top:12px">${PRESETS.map(([k, l, a, b]) => `<button class="chip-btn ${d.preset === k ? 'on' : ''}" data-act="preset" data-v="${k}" aria-pressed="${d.preset === k}">${l}${a !== null ? ` <small style="opacity:.8;font-weight:500">${a / 60}~${b / 60}시</small>` : ''}</button>`).join('')}</div>
+    <div class="time-read" id="timeText"></div>
+    <div class="range" id="range">
+      <div class="track"></div><div class="fill" id="rangeFill"></div>
+      <input type="range" id="rStart" min="0" max="1440" step="30" value="${d.start}" aria-label="시작 시간">
+      <input type="range" id="rEnd" min="0" max="1440" step="30" value="${d.end}" aria-label="끝 시간">
+    </div>
+    <div class="range-scale"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>`;
+  renderTime();
+  const rs = $('#rStart'), re = $('#rEnd');
+  const onRange = (which) => {
+    let a = +rs.value, b = +re.value;
+    if (b - a < 60) { if (which === 's') { a = Math.min(a, 1380); b = a + 60; } else { b = Math.max(b, 60); a = b - 60; } }
+    rs.value = a; re.value = b; d.start = a; d.end = b;
+    const p = PRESETS.find((x) => x[2] === a && x[3] === b); d.preset = p ? p[0] : 'custom';
+    box.querySelectorAll('[data-act=preset]').forEach((x) => { const on = x.dataset.v === d.preset; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
+    renderTime();
+  };
+  rs.addEventListener('input', () => onRange('s'));
+  re.addEventListener('input', () => onRange('e'));
+}
 function renderTime() {
   const d = S.draft;
-  $('#timeText').textContent = `${hmKo(d.start)} ~ ${hmKo(d.end)}`;
-  const f = $('#rangeFill'); f.style.left = (d.start / 1440 * 100) + '%'; f.style.right = (100 - d.end / 1440 * 100) + '%';
+  const t = $('#timeText'); if (t) t.innerHTML = `<b>${hmKo(d.start)}</b> 부터 <b>${hmKo(d.end)}</b> 까지 <span class="hint">· 양 끝 동그라미를 당겨요</span>`;
+  const f = $('#rangeFill'); if (f) { f.style.left = (d.start / 1440 * 100) + '%'; f.style.right = (100 - d.end / 1440 * 100) + '%'; }
+  updateSumTime();
 }
+function updateSumTime() { const s = $('#sumTime'); if (s) s.innerHTML = `${ms('schedule')}<span>${draftTime(S.draft)}</span>`; }
 
 function renderOpts() {
   const d = S.draft;
   $('#opts').innerHTML = `
-    <div class="opt-row">${ms('grid_view')}<span class="grow" style="font-weight:600;font-size:var(--fs-3)">칸 크기</span>
+    <div class="opt-row">${ms('crop_square')}<span class="grow" style="font-weight:600;font-size:var(--fs-3)">칸 크기</span>
       <div class="seg" role="group" aria-label="칸 크기">${[[60, '1시간'], [30, '30분']].map(([v, l]) => `<button class="${d.unit === v ? 'on' : ''}" data-act="unit" data-v="${v}" aria-pressed="${d.unit === v}">${l}</button>`).join('')}</div>
     </div>
     <div class="opt-row">${ms('tune')}<div class="grow"><div style="font-weight:600;font-size:var(--fs-3)">세부 시간까지 고르기</div><div class="hint">칸을 길게 누르면 분 단위로 골라요</div></div>
       <button class="switch" role="switch" aria-checked="${d.fine}" aria-label="세부 시간까지 고르기" data-act="fine"></button>
     </div>
-    ${d.fine ? `<div class="row" style="padding-left:30px;flex-wrap:wrap">${[10, 5, 1].map((v) => `<button class="chip-btn ${d.step === v ? 'on' : ''}" data-act="step" data-v="${v}" aria-pressed="${d.step === v}">${v}분</button>`).join('')}</div>` : ''}`;
+    ${d.fine ? `<div class="row" style="padding-left:30px;flex-wrap:wrap">${[10, 5, 1].map((v) => `<button class="chip-btn ${d.fstep === v ? 'on' : ''}" data-act="step" data-v="${v}" aria-pressed="${d.fstep === v}">${v}분 단위</button>`).join('')}</div>` : ''}`;
 }
-
 function renderNames() {
   const d = S.draft;
   $('#nameChips').innerHTML = d.names.map((n, i) => `<button class="chip-btn" data-act="delName" data-v="${i}" aria-label="${esc(n)} 빼기">${esc(n)}${ms('close')}</button>`).join('');
@@ -213,17 +352,63 @@ function addName() {
   fn.value = ''; renderNames(); fn.focus();
 }
 
+function wizardNext() {
+  const d = S.draft;
+  if (d.step === 1) {
+    if (!(d.title.trim() || d.tag)) { toast('모임 이름을 적어 주세요'); $('#fTitle').focus(); return; }
+  }
+  if (d.step === 2) {
+    const n = draftDates(d).length;
+    if (!n) { toast('날짜를 하루 이상 골라 주세요'); return; }
+    if (d.dmode === 'pick' && d.picks.size > 31) { toast('날짜는 31일까지 고를 수 있어요'); return; }
+  }
+  d.step = Math.min(3, d.step + 1); renderWizard(); window.scrollTo(0, 0);
+}
+function wizardBack() {
+  const d = S.draft;
+  if (!d || d.step === 1) { location.hash = '#/'; return; }
+  d.step -= 1; renderWizard(); window.scrollTo(0, 0);
+}
+function quickDates(v) {
+  const d = S.draft, now = new Date();
+  const at = (k) => ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + k));
+  const dow = now.getDay();
+  let list = [];
+  if (v === 'clear') { d.rs = d.re = null; d.picks.clear(); d.month = 0; renderCal(); return; }
+  if (v === '7') for (let i = 0; i < 7; i++) list.push(at(i));
+  if (v === 'thisweek') for (let i = 0; i <= 6 - dow; i++) list.push(at(i));
+  if (v === 'nextweek') for (let i = 7 - dow; i < 14 - dow; i++) list.push(at(i));
+  if (v === 'weekend') { const sat = dow === 0 ? -1 : 6 - dow; if (sat >= 0) list.push(at(sat)); list.push(at(sat + 1)); list = list.filter((x) => x >= ymd(now)); }
+  if (d.dmode === 'range') { d.rs = list[0]; d.re = list[list.length - 1]; }
+  else list.forEach((x) => d.picks.add(x));
+  d.month = 0; renderCal();
+}
+function tapDay(v) {
+  const d = S.draft;
+  if (d.dmode === 'pick') { d.picks.has(v) ? d.picks.delete(v) : d.picks.add(v); }
+  else if (!d.rs || d.re) { d.rs = v; d.re = null; }
+  else if (v < d.rs) { d.rs = v; }
+  else if (v === d.rs) { d.re = v; }
+  else {
+    const days = Math.round((parseYmd(v) - parseYmd(d.rs)) / 86400000) + 1;
+    if (days > 31) { toast('기간은 31일까지 고를 수 있어요'); return; }
+    d.re = v;
+  }
+  renderCal();
+}
+
 async function createMeeting(btn) {
   const d = S.draft;
   const title = (d.title.trim() || (d.tag ? d.tag + ' 모임' : '')).slice(0, 40);
-  if (!title) { toast('모임 이름을 적어 주세요'); $('#fTitle').focus(); return; }
-  if (!d.dates.size) { toast('날짜를 하루 이상 골라 주세요'); $('#cal').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
-  if (d.dates.size > 31) { toast('날짜는 31일까지 고를 수 있어요'); return; }
+  const dates = draftDates(d);
+  if (!title) { d.step = 1; renderWizard(); toast('모임 이름을 적어 주세요'); return; }
+  if (!dates.length) { d.step = 2; renderWizard(); toast('날짜를 골라 주세요'); return; }
+  const start = d.tmode === 'all' ? 0 : d.start, end = d.tmode === 'all' ? 1440 : d.end;
   btn.disabled = true;
   try {
     const id = await S.store.createMeeting({
-      title, desc: d.desc.trim().slice(0, 60), tag: d.tag, dates: [...d.dates].sort(),
-      start: d.start, end: d.end, unit: d.unit, fine: d.fine, step: d.fine ? d.step : 0,
+      title, desc: d.desc.trim().slice(0, 60), tag: d.tag, dates,
+      start, end, unit: d.unit, fine: d.fine, step: d.fine ? d.fstep : 0,
       expected: d.names, confirmed: null, v: 1
     });
     S.draft = null;
@@ -232,6 +417,14 @@ async function createMeeting(btn) {
     console.error(e); toast('만들지 못했어요. 인터넷 연결을 확인해 주세요'); btn.disabled = false;
     S.store.logError('create: ' + e.message, 'create');
   }
+}
+
+function renderDock(html, wide) {
+  let dock = $('#dock');
+  if (!dock) { dock = document.createElement('div'); dock.id = 'dock'; dock.className = 'dock'; document.body.appendChild(dock); }
+  dock.classList.toggle('wide', !!wide);
+  dock.hidden = !html.trim();
+  dock.innerHTML = `<div class="dock-inner" style="flex-direction:column;gap:0"><div class="row">${html}</div></div>`;
 }
 
 // ════════════════════════════════════════════
@@ -803,7 +996,7 @@ function openSettings() {
     </div>` : ''}
     <div class="set-group">
       <button class="btn" data-act="install" style="justify-content:flex-start">${ms('install_mobile')}홈 화면에 앱으로 설치</button>
-      <div class="maker"><img src="img/icon-192.png" alt=""><div class="grow"><div style="font-weight:700">우리 언제 만날까?</div><div class="hint">무료로 마음껏 쓰세요 · 만든 사람 현우</div></div></div>
+      <div class="maker"><img src="img/icon-192.png" alt=""><div class="grow"><div style="font-weight:700">우리 언제 만날까?</div><div class="hint">무료로 마음껏 쓰세요 · artist4rhythm</div></div></div>
       <button class="btn primary" data-act="shareApp">${ms('favorite', 'fill')}이 앱을 지인에게 알리기</button>
       <p class="hint" style="margin:0;text-align:center">${APP_VERSION}${S.store && S.store.mode === 'local' ? ' · 체험 모드 (이 기기 안에서만 저장돼요)' : ''}</p>
     </div>`);
@@ -845,17 +1038,16 @@ document.addEventListener('click', async (e) => {
     case 'settings': openSettings(); break;
     case 'tag': d.tag = d.tag === v ? '' : v; renderTags(); if (!d.title.trim() && d.tag) $('#fTitle').placeholder = `예: ${d.tag} 모임`; break;
     case 'month': d.month = Math.max(0, Math.min(12, d.month + (+v))); renderCal(); break;
-    case 'day': d.dates.has(v) ? d.dates.delete(v) : d.dates.add(v); renderCal(); break;
-    case 'quick': {
-      const now = new Date();
-      if (v === 'clear') d.dates.clear();
-      else if (v === '7') for (let i = 0; i < 7; i++) d.dates.add(ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + i)));
-      else if (v === 'weekend') { for (let i = 0; i < 7; i++) { const x = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i); if (x.getDay() === 0 || x.getDay() === 6) d.dates.add(ymd(x)); } }
-      d.month = 0; renderCal(); break;
-    }
+    case 'day': tapDay(v); break;
+    case 'quick': quickDates(v); break;
+    case 'dmode': if (d.dmode !== v) { const cur = draftDates(d); d.dmode = v; if (v === 'pick') d.picks = new Set(cur); else if (cur.length) { d.rs = cur[0]; d.re = cur[cur.length - 1]; } renderStep2(); } break;
+    case 'tmode': d.tmode = v; if (v === 'all' && d.unit === 30) d.unit = 60; renderStep3(); break;
+    case 'preset': { const p = PRESETS.find((x) => x[0] === v); d.preset = v; if (p && p[2] !== null) { d.start = p[2]; d.end = p[3]; } renderTimeBox(); break; }
+    case 'wnext': wizardNext(); break;
+    case 'wback': wizardBack(); break;
     case 'unit': d.unit = +v; renderOpts(); break;
     case 'fine': d.fine = !d.fine; renderOpts(); break;
-    case 'step': d.step = +v; renderOpts(); break;
+    case 'step': d.fstep = +v; renderOpts(); break;
     case 'addName': addName(); break;
     case 'delName': d.names.splice(+v, 1); renderNames(); break;
     case 'create': createMeeting(el); break;

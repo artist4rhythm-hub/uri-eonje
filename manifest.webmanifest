@@ -1,6 +1,6 @@
 {
   "name": "우리 언제 만날까?",
-  "short_name": "우리 언제",
+  "short_name": "우리 언제 만날까",
   "description": "로그인 없이 링크 하나로, 다 같이 되는 시간을 찾아요.",
   "start_url": "./",
   "scope": "./",
