@@ -1,4 +1,6 @@
-// 우리 언제 만날까? — 화면과 동작 v1.5
+// 우리 언제 만날까? — 화면과 동작 v1.6
+// v1.6 (2026-12-02): 사람별 고정 색(들어온 순서대로 무지개 10색) — 이름표·칸의 점·날짜별 막대,
+//                    이름표를 누르면 그 사람(들)이 칠한 칸만 그 색으로 보기
 // v1.5 (2026-12-02): '누가 되나 보기' 탭(칸을 누르면 돼요·일부만·안 돼요 이름이 표 위에 바로),
 //                    같은 이름 중복 해결(같은 이름이면 "이어서 할까요?" 묻고, 목록·계산에는 가장 최근 것 하나만),
 //                    새 버전이 올라오면 '새로 고침' 알림 띠, 시간 줄 틈으로 칸이 비치던 것 고침  ※ 저장된 자료는 지우지 않아요
@@ -479,7 +481,7 @@ function renderDock(html, wide) {
 // ════════════════════════════════════════════
 function openMeeting(id, isNew) {
   S.page = 'meet';
-  S.m = null; S.people = []; S.mine = {}; S.mineLoaded = false; S.lastSaved = null; S.locked = false; S.view = { unit: null, overlay: null }; S.askedName = !!isNew;
+  S.m = null; S.people = []; S.mine = {}; S.mineLoaded = false; S.lastSaved = null; S.locked = false; S.pick = new Set(); S._joinedAt = null; S.view = { unit: null, overlay: null }; S.askedName = !!isNew;
   S.name = LS.get('ue.name.' + id, '');
   const app = $('#app');
   app.className = 'app wide';
@@ -525,6 +527,21 @@ function remember(m) {
 }
 
 const isOwner = () => S.m && S.m.owner === S.store.uid;
+// ── 사람별 색: 처음 들어온 순서대로 고정 ──
+const PALETTE = ['#E5484D', '#3B82F6', '#2F9E44', '#F76B15', '#9B4DCA', '#0C9CA6', '#E24A8D', '#5B5BD6', '#8D5A3B', '#5F6B7A'];
+let _cm = { ref: null, name: null, map: new Map() };
+function col(name) {
+  if (_cm.ref !== S.people || _cm.name !== S.name) {
+    const first = new Map();
+    for (const p of S.people) { const t = p.joinedAt || p.updatedAt || 0; if (!first.has(p.name) || t < first.get(p.name)) first.set(p.name, t); }
+    if (S.name && !first.has(S.name)) first.set(S.name, Infinity);
+    const names = [...first.entries()].sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).map((x) => x[0]);
+    const map = new Map(); names.forEach((n, i) => map.set(n, PALETTE[i % PALETTE.length]));
+    _cm = { ref: S.people, name: S.name, map };
+  }
+  return _cm.map.get(name) || '#5F6B7A';
+}
+const picked = () => (S.pick && S.pick.size ? S.pick : null);
 // 같은 이름은 한 사람으로 봐요: 내 이름과 같은 다른 기기 기록은 숨기고, 나머지는 이름별로 가장 최근 것만
 function others() {
   const map = new Map();
@@ -652,22 +669,24 @@ function renderPeopleMini() {
   const ev = everyone();
   const missing = (S.m.expected || []).filter((n) => !ev.some((p) => p.name === n));
   const html = `<div class="row"><div class="label grow">${ms('group')}칠한 사람 ${ev.length}명</div><button class="btn small" data-act="people">자세히</button></div>
-    <div class="name-chips" style="margin-top:8px">${ev.map((p) => `<span class="chip-btn who ${p.me ? 'me' : ''}">${ms('check_circle', 'fill')}${esc(p.name)}${p.me ? ' (나)' : ''}</span>`).join('') || '<span class="hint">아직 아무도 없어요</span>'}</div>
+    <div class="name-chips" style="margin-top:8px">${ev.map((p) => `<button class="chip-btn who ${p.me ? 'me' : ''} ${S.pick && S.pick.has(p.name) ? 'picked' : ''}" data-act="pick" data-v="${esc(p.name)}" aria-pressed="${!!(S.pick && S.pick.has(p.name))}" style="--pc:${col(p.name)}"><i class="pdot"></i>${esc(p.name)}${p.me ? ' (나)' : ''}</button>`).join('') || '<span class="hint">아직 아무도 없어요</span>'}</div>
+    <div class="hint" style="margin-top:8px">${picked() ? `<button class="btn small" data-act="pickClear" style="height:26px">${ms('close')}모두 보기로</button>` : '이름을 누르면 그 사람이 칠한 칸만 색으로 보여요'}</div>
     ${missing.length ? `<div class="hint" style="margin-top:8px">${ms('hourglass_empty')} 아직: ${missing.map(esc).join(', ')}</div>` : ''}`;
   const a = $('#peopleMini'), b = $('#peopleN');
   if (a) a.innerHTML = html; if (b) b.innerHTML = html;
 }
 function hasMine() { return Object.values(S.mine).some((v) => v && v.length); }
-const whoMode = () => S.view.mode === 'who';
+const whoMode = () => S.view.mode === 'who' || !!picked();
 function renderLock() {
   const el = $('#lockBar'), g = $('#grid'); if (!el || !g) return;
   g.classList.toggle('locked', !!S.locked || whoMode());
   const seg = $('#modeSeg');
-  if (seg) seg.innerHTML = [['paint', 'format_paint', '내 시간 칠하기'], ['who', 'groups', '누가 되나 보기']].map(([k, ic, l]) => `<button class="${(S.view.mode || 'paint') === k ? 'on' : ''}" data-act="mode" data-v="${k}" aria-pressed="${(S.view.mode || 'paint') === k}">${ms(ic)} ${l}</button>`).join('');
+  if (seg) seg.innerHTML = [['paint', 'format_paint', '내 시간 칠하기'], ['who', 'groups', '누가 되나 보기']].map(([k, ic, l]) => `<button class="${(whoMode() ? 'who' : 'paint') === k ? 'on' : ''}" data-act="mode" data-v="${k}" aria-pressed="${(S.view.mode || 'paint') === k}">${ms(ic)} ${l}</button>`).join('');
   const lb = $('#modeLabel'); if (lb) lb.textContent = whoMode() ? '누가 되나 보기' : '내 시간 칠하기';
   if (whoMode()) {
     const c = S.sel;
-    el.innerHTML = `<div class="slot-panel">${c ? `<div class="label" style="margin-bottom:8px">${ms('schedule')}${dateLabelDow(c.d)} ${hm(c.s)}~${hm(c.e)}</div><div class="stack" style="gap:8px">${slotGroups(c.d, c.s, c.e, true)}</div>` : `<div class="hint" style="display:flex;align-items:center;gap:6px">${ms('touch_app')}칸을 누르면 그 시간에 누가 되고 누가 안 되는지 여기에 보여요</div>`}</div>`;
+    const pk = picked();
+    el.innerHTML = (pk ? `<div class="lockbar locked">${[...pk].map((n) => `<i class="pdot" style="--pc:${col(n)}"></i>`).join('')}<span class="grow">${[...pk].map(esc).join(', ')} 님이 칠한 칸만 보는 중</span><button class="btn small" data-act="pickClear">${ms('close')}모두 보기</button></div>` : '') + `<div class="slot-panel">${c ? `<div class="label" style="margin-bottom:8px">${ms('schedule')}${dateLabelDow(c.d)} ${hm(c.s)}~${hm(c.e)}</div><div class="stack" style="gap:8px">${slotGroups(c.d, c.s, c.e, true)}</div>` : `<div class="hint" style="display:flex;align-items:center;gap:6px">${ms('touch_app')}칸을 누르면 그 시간에 누가 되고 누가 안 되는지 여기에 보여요</div>`}</div>`;
     g.querySelectorAll('.cell.sel').forEach((x) => x.classList.remove('sel'));
     if (c) { const b = g.querySelector(`.cell[data-d="${c.d}"][data-s="${c.s}"]`); if (b) b.classList.add('sel'); }
     return;
@@ -686,14 +705,22 @@ function overlayOn() {
 function cellState(date, s, e, ev, total, ov) {
   const mine = cover(S.mine[date] || [], s, e);
   let cls = 'cell', inner = '', style = '';
+  const pk = picked();
+  if (pk) { // 고른 사람(들)이 칠한 칸만 그 사람 색으로
+    const hit = ev.filter((p) => pk.has(p.name)).map((p) => ({ p, k: cover(p.pairsOf(date), s, e).kind })).filter((x) => x.k !== 'none');
+    if (!hit.length) return { cls: cls + ' h0', inner, style, label: '고른 사람 중 되는 사람 없음' };
+    const n = hit.length;
+    const stops = hit.map((x, i) => { const c = x.k === 'full' ? col(x.p.name) : `color-mix(in srgb, ${col(x.p.name)} 45%, transparent)`; return `${c} ${i / n * 100}%, ${c} ${(i + 1) / n * 100}%`; }).join(', ');
+    return { cls, inner, style: `background:linear-gradient(90deg, ${stops})`, label: hit.map((x) => x.p.name + (x.k === 'part' ? '(일부)' : '')).join(', ') + ' 가능' };
+  }
   if (ov) {
-    let full = 0, part = 0;
-    for (const p of ev) { const k = cover(p.pairsOf(date), s, e).kind; if (k === 'full') full++; else if (k === 'part') part++; }
+    let full = 0, part = 0, dots = '';
+    for (const p of ev) { const k = cover(p.pairsOf(date), s, e).kind; if (k === 'full') { full++; dots += `<span class="dt" style="background:${col(p.name)}"></span>`; } else if (k === 'part') { part++; dots += `<span class="dt hollow" style="box-shadow:inset 0 0 0 1.5px ${col(p.name)}"></span>`; } }
     const lv = level(full, total);
     cls += ' h' + lv;
     if (mine.kind === 'full') { cls += ' ring-full'; inner += `<span class="ms chk" aria-hidden="true">check_circle</span>`; }
     else if (mine.kind === 'part') { cls += ' ring-part'; inner += `<span class="pl">${mine.lo > s ? hm(mine.lo).slice(-2) + '~' : '~' + hm(mine.hi).slice(-2)}</span>`; }
-    if (full + part <= 8) inner += '<span class="dt"></span>'.repeat(full) + '<span class="dt hollow"></span>'.repeat(part);
+    if (full + part <= 8) inner += dots;
     else inner += `<span class="num">${full}${part ? '+' + part : ''}</span>`;
     return { cls, inner, style, label: `${full}명 가능${part ? ', ' + part + '명 일부' : ''}${mine.kind === 'full' ? ', 나 가능' : mine.kind === 'part' ? ', 나 일부' : ''}` };
   }
@@ -805,7 +832,9 @@ async function saveMine() {
   const avail = {};
   for (const d of S.m.dates) { const pr = norm(S.mine[d] || []); if (pr.length) avail[d] = toFlat(pr); }
   tmPush(S.m.id, S.lastSaved);
-  try { await S.store.savePerson(S.m.id, { name: S.name, avail }); S.saveState = 'saved'; S.lastSaved = avail; }
+  const meDoc = S.people.find((p) => p.id === S.store.uid);
+  if (!S._joinedAt) S._joinedAt = (meDoc && (meDoc.joinedAt || meDoc.updatedAt)) || Date.now();
+  try { await S.store.savePerson(S.m.id, { name: S.name, avail, joinedAt: S._joinedAt }); S.saveState = 'saved'; S.lastSaved = avail; }
   catch (e) { console.error(e); S.saveState = 'error'; S.store.logError('save: ' + e.message, 'save'); }
   renderSaveState();
 }
@@ -917,7 +946,7 @@ function saveName(force) {
       </div>`);
     return;
   }
-  if (tw && force === 'same') { S.mine = {}; for (const [k, f] of Object.entries(tw.avail || {})) S.mine[k] = toPairs(f); S.locked = hasMine(); }
+  if (tw && force === 'same') { S._joinedAt = tw.joinedAt || tw.updatedAt || null; S.mine = {}; for (const [k, f] of Object.entries(tw.avail || {})) S.mine[k] = toPairs(f); S.locked = hasMine(); }
   S.name = v; S._pendingName = null; LS.set('ue.name.' + S.m.id, v); LS.set('ue.lastName', v);
   closeSheet(); const mn = $('#myName'); if (mn) mn.textContent = v;
   saveMine(); renderTops(); renderGrid(); renderPeopleMini();
@@ -1021,7 +1050,7 @@ function openTop(i) {
     const pr = p.pairsOf(c.date);
     const ok = fullyCovers(pr, c.s, c.e);
     return `<div class="tl-name ${ok ? '' : 'no'}">${ok ? ms('check', '') : ''}${esc(p.name)}</div>
-      <div class="tl-bar">${pr.map(([a, b]) => `<i style="left:${pos(Math.max(a, m.start))}%;width:${pos(Math.min(b, m.end)) - pos(Math.max(a, m.start))}%"></i>`).join('')}<span class="hl" style="left:${pos(c.s)}%;width:${pos(c.e) - pos(c.s)}%"></span></div>`;
+      <div class="tl-bar">${pr.map(([a, b]) => `<i style="background:${col(p.name)};left:${pos(Math.max(a, m.start))}%;width:${pos(Math.min(b, m.end)) - pos(Math.max(a, m.start))}%"></i>`).join('')}<span class="hl" style="left:${pos(c.s)}%;width:${pos(c.e) - pos(c.s)}%"></span></div>`;
   }).join('');
   const missing = (m.expected || []).filter((n) => !ev.some((p) => p.name === n));
   openSheet(`${sheetHead(`${dateLabelDow(c.date)} ${hm(c.s)}~${hm(c.e)}`, `${ev.length}명 중 ${c.count}명 가능${missing.length ? ' · 아직 안 한 사람 ' + missing.length + '명' : ''}`)}
@@ -1042,7 +1071,7 @@ function slotGroups(date, s, e, compact) {
     if (c.kind === 'full') yes.push(p); else if (c.kind === 'part') part.push({ p, c }); else no.push(p);
   }
   const missing = (m.expected || []).filter((n) => !ev.some((p) => p.name === n));
-  const chip = (p, extra = '', cls = '') => `<span class="chip-btn who ${cls}">${esc(p.name)}${p.me ? ' (나)' : ''}${extra}</span>`;
+  const chip = (p, extra = '', cls = '') => `<span class="chip-btn who ${cls}" style="--pc:${col(p.name)}"><i class="pdot"></i>${esc(p.name)}${p.me ? ' (나)' : ''}${extra}</span>`;
   const group = (ic, title, n, body) => `<div class="${compact ? 'slot-row' : ''}"><div class="label" style="${compact ? '' : 'margin-bottom:6px'}">${ms(ic, 'fill')}<span>${title} ${n}</span></div><div class="name-chips">${body || '<span class="hint">없어요</span>'}</div></div>`;
   return group('check_circle', '돼요', yes.length, yes.map((p) => chip(p)).join(''))
     + (part.length ? group('timelapse', '일부만', part.length, part.map(({ p, c }) => chip(p, ` <small style="font-weight:500;opacity:.8">${hm(c.lo)}~${hm(c.hi)}</small>`, 'part')).join('')) : '')
@@ -1064,7 +1093,7 @@ function openDay(date) {
   const rows = ev.map((p) => {
     const pr = p.pairsOf(date);
     return `<div class="tl-name ${pr.length ? '' : 'no'}">${esc(p.name)}</div>
-      <div class="tl-bar">${pr.map(([a, b]) => `<i style="left:${pos(Math.max(a, m.start))}%;width:${pos(Math.min(b, m.end)) - pos(Math.max(a, m.start))}%"></i>`).join('')}</div>
+      <div class="tl-bar">${pr.map(([a, b]) => `<i style="background:${col(p.name)};left:${pos(Math.max(a, m.start))}%;width:${pos(Math.min(b, m.end)) - pos(Math.max(a, m.start))}%"></i>`).join('')}</div>
       <div></div><div class="hint" style="margin-top:-4px">${pr.length ? pr.map(([a, b]) => hm(a) + '~' + hm(b)).join(', ') : '안 돼요'}</div>`;
   }).join('');
   const missing = (m.expected || []).filter((n) => !ev.some((p) => p.name === n));
@@ -1267,7 +1296,9 @@ document.addEventListener('click', async (e) => {
     case 'applyUpdate': el.disabled = true; applyUpdate(); break;
     case 'sameYes': saveName('same'); break;
     case 'sameNo': { const n = S._pendingName || ''; openName(); const inp = $('#nameIn'); if (inp) { inp.value = n + '2'; inp.select(); } toast('구분되게 다른 이름으로 적어 주세요 (예: ' + n + '2)'); break; }
-    case 'mode': S.view.mode = v; if (v !== 'who') S.sel = null; renderGrid(); break;
+    case 'mode': S.view.mode = v; if (v !== 'who') { S.sel = null; S.pick = new Set(); renderPeopleMini(); } renderGrid(); break;
+    case 'pick': S.pick.has(v) ? S.pick.delete(v) : S.pick.add(v); S.view.mode = 'who'; renderPeopleMini(); renderGrid(); break;
+    case 'pickClear': S.pick = new Set(); renderPeopleMini(); renderGrid(); break;
     case 'top': openTop(+v); break;
     case 'people': openPeople(); break;
     case 'paste': openPaste(); break;

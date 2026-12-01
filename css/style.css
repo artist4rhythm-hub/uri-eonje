@@ -1,4 +1,5 @@
-/* 우리 언제 만날까? — 화면 꾸밈 v1.5
+/* 우리 언제 만날까? — 화면 꾸밈 v1.6
+   v1.6 (2026-12-02): 사람별 색 점·이름표, 카톡 안 브라우저 안내
    v1.5 (2026-12-02): 보기 탭·칸 정보 띠, 시간 줄 틈 메움
    v1.4 (2026-12-02): 표 머리·시간 줄 고정(표 안에서 스크롤), 칠한 사람 띠, 고정 띠
    v1.3 (2026-12-02): 달력이 말풍선, 홈 화면 설치 카드, 공지 띠, 관리자 화면
@@ -423,3 +424,19 @@ textarea.input { height: auto; min-height: 140px; padding: 12px 14px; line-heigh
 /* 새 버전 알림 띠 */
 .update-bar { position: fixed; left: 50%; top: calc(10px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 70; width: min(440px, calc(100% - 24px)); display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; border-radius: 16px; background: var(--gold-bright); color: #1E1606; font-size: var(--fs-2); font-weight: 700; box-shadow: 0 8px 24px rgba(0,0,0,.25); animation: up .3s; }
 .update-bar .btn { background: #1E3932; color: #fff; flex: none; }
+
+/* 사람별 색 */
+.pdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--pc, #5F6B7A); flex: none; box-shadow: 0 0 0 1.5px rgba(255,255,255,.9); }
+button.chip-btn.who { cursor: pointer; }
+.chip-btn.who.picked { background: var(--pc); color: #fff; }
+.chip-btn.who.picked .pdot { background: #fff; box-shadow: none; }
+.cell { flex-wrap: wrap; align-content: flex-end; }
+.cell .dt { width: 5px; height: 5px; box-shadow: 0 0 0 1px rgba(255,255,255,.9); }
+.cell .dt.hollow { background: #fff !important; }
+/* 카톡 안 브라우저 안내 */
+.inapp { position: fixed; inset: 0; z-index: 100; background: #1E3932; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 28px; text-align: center; font-family: var(--font); }
+.inapp b { font-size: 1.25rem; }
+.inapp p { margin: 0; font-size: .9375rem; line-height: 1.6; color: #D4E9E2; }
+.inapp a, .inapp button { height: 52px; border-radius: 16px; border: 0; padding: 0 22px; font-size: 1rem; font-weight: 700; font-family: inherit; display: flex; align-items: center; justify-content: center; text-decoration: none; width: min(320px, 100%); }
+.inapp a { background: #E3B54A; color: #1E1606; }
+.inapp button { background: rgba(255,255,255,.12); color: #fff; }

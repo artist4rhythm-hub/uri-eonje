@@ -13,4 +13,4 @@ export const firebaseConfig = {
 // 카카오 디벨로퍼스 JavaScript 키. 비어 있으면 휴대폰 기본 공유 창 / 글 복사로 대신해요.
 export const KAKAO_JS_KEY = '';
 
-export const APP_VERSION = 'v1.5';
+export const APP_VERSION = 'v1.6';
