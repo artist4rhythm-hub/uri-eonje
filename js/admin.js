@@ -33,7 +33,15 @@ let fb, auth, fs, db, user, flags = {};
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-a]'); if (!b) return;
     const k = b.dataset.a;
-    if (k === 'login') { try { await auth.signInWithPopup(au, new auth.GoogleAuthProvider()); } catch (err) { toast('로그인하지 못했어요'); console.error(err); } }
+    if (k === 'login') {
+      const prov = new auth.GoogleAuthProvider();
+      try { await auth.signInWithPopup(au, prov); }
+      catch (err) {
+        console.error(err);
+        if (err.code === 'auth/popup-blocked') { toast('창이 막혀서 이 화면에서 로그인할게요'); await auth.signInWithRedirect(au, prov); }
+        else if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') toast('로그인하지 못했어요');
+      }
+    }
     if (k === 'logout') { await auth.signOut(au); }
     if (k === 'flag') toggleFlag(b.dataset.v);
     if (k === 'saveNotice') saveFlags({ notice: $('#noticeIn').value.trim().slice(0, 80) }, '공지를 저장했어요');
