@@ -1,4 +1,8 @@
-// 우리 언제 만날까? — 화면과 동작 v1.3
+// 우리 언제 만날까? — 화면과 동작 v1.4
+// v1.4 (2026-12-02): 표 머리(날짜)·왼쪽 시간 줄 고정, 입력한 사람 목록을 좁은 화면에서도 표 위에 표시,
+//                    내 시간 고정/고치기(이미 칠한 사람이 다시 열면 자동 고정 → 실수로 바뀌지 않게)
+//                    칸별·날짜별 '누가 되고 누가 안 되나' 보기(고정 중 칸 누르기 / 날짜 머리 누르기)
+//                    ※ 저장된 자료 구조는 그대로예요 (기존 입력 유지)
 // v1.3 (2026-12-02): 캐릭터 '달력이' 적용(첫 화면·로딩·빈 화면·확정), 홈 화면 설치 안내(기기별),
 //                    되돌리기(타임머신: 내 칠하기 최근 15개, 되돌리기도 되돌릴 수 있음),
 //                    관제탑 스위치(기능 켜고 끄기·공지 띠)를 관리자 화면에서 조절
@@ -452,7 +456,7 @@ function renderDock(html, wide) {
 // ════════════════════════════════════════════
 function openMeeting(id, isNew) {
   S.page = 'meet';
-  S.m = null; S.people = []; S.mine = {}; S.mineLoaded = false; S.lastSaved = null; S.view = { unit: null, overlay: null }; S.askedName = !!isNew;
+  S.m = null; S.people = []; S.mine = {}; S.mineLoaded = false; S.lastSaved = null; S.locked = false; S.view = { unit: null, overlay: null }; S.askedName = !!isNew;
   S.name = LS.get('ue.name.' + id, '');
   const app = $('#app');
   app.className = 'app wide';
@@ -479,6 +483,7 @@ function openMeeting(id, isNew) {
     if (me && !S.mineLoaded) {
       S.mine = {}; for (const [k, v] of Object.entries(me.avail || {})) S.mine[k] = toPairs(v);
       S.lastSaved = me.avail || {};
+      S.locked = Object.keys(me.avail || {}).length > 0;
       if (!S.name) { S.name = me.name; LS.set('ue.name.' + id, me.name); }
       S.mineLoaded = true;
     }
@@ -525,6 +530,7 @@ function renderMeeting(soft) {
       <div class="only-narrow">
         <div class="label" style="padding:4px 20px 0">${ms('auto_awesome', 'fill')}<span style="color:var(--ink)">지금 가장 좋은 시간</span></div>
         <div class="tops" id="topsN"></div>
+        <div class="people-n" id="peopleN"></div>
       </div>
       <div class="paint card">
         <div class="paint-head">
@@ -535,10 +541,11 @@ function renderMeeting(soft) {
           <div class="seg" role="group" aria-label="칸 크기" id="unitSeg"></div>
           <button class="icon-btn" id="ovBtn" data-act="overlay" aria-label="다른 사람 겹쳐 보기" style="width:var(--btn-s);height:var(--btn-s)">${ms('group')}</button>
         </div>
+        <div id="lockBar"></div>
         <div class="grid-scroll"><div class="g" id="grid"></div></div>
         <div class="legend" id="legend"></div>
       </div>
-      <div class="tip">${ms(m.fine && S.flags.fine ? 'tune' : 'swipe')}<span>${m.fine && S.flags.fine ? `누른 채 끌면 여러 칸을 한 번에 · 칸을 <b>길게 누르면 ${m.step || 5}분 단위</b>로 골라요` : '누른 채로 끌면 여러 칸을 한 번에 칠해요'}</span></div>
+      <div class="tip">${ms(m.fine && S.flags.fine ? 'tune' : 'swipe')}<span>${m.fine && S.flags.fine ? `누른 채 끌면 여러 칸을 한 번에 · 칸을 <b>길게 누르면 ${m.step || 5}분 단위</b>로 골라요` : '누른 채로 끌면 여러 칸을 한 번에 칠해요'} · 표를 밀 때는 <b>시간 줄</b>을 잡고 밀어요 · <b>날짜를 누르면</b> 그날 누가 되는지 보여요</span></div>
     </div>
     <aside class="side stack only-wide">
       <div class="card" style="padding:16px">
@@ -602,12 +609,21 @@ function renderTops() {
 }
 
 function renderPeopleMini() {
-  const el = $('#peopleMini'); if (!el) return;
   const ev = everyone();
   const missing = (S.m.expected || []).filter((n) => !ev.some((p) => p.name === n));
-  el.innerHTML = `<div class="row"><div class="label grow">${ms('group')}참여 ${ev.length}명</div><button class="btn small" data-act="people">자세히</button></div>
-    <div class="name-chips" style="margin-top:10px">${ev.map((p) => `<span class="chip-btn" style="background:var(--mint)">${ms('check_circle', 'fill')}${esc(p.name)}</span>`).join('') || '<span class="hint">아직 아무도 없어요</span>'}</div>
-    ${missing.length ? `<div class="hint" style="margin-top:10px">아직: ${missing.map(esc).join(', ')}</div>` : ''}`;
+  const html = `<div class="row"><div class="label grow">${ms('group')}칠한 사람 ${ev.length}명</div><button class="btn small" data-act="people">자세히</button></div>
+    <div class="name-chips" style="margin-top:8px">${ev.map((p) => `<span class="chip-btn who ${p.me ? 'me' : ''}">${ms('check_circle', 'fill')}${esc(p.name)}${p.me ? ' (나)' : ''}</span>`).join('') || '<span class="hint">아직 아무도 없어요</span>'}</div>
+    ${missing.length ? `<div class="hint" style="margin-top:8px">${ms('hourglass_empty')} 아직: ${missing.map(esc).join(', ')}</div>` : ''}`;
+  const a = $('#peopleMini'), b = $('#peopleN');
+  if (a) a.innerHTML = html; if (b) b.innerHTML = html;
+}
+function hasMine() { return Object.values(S.mine).some((v) => v && v.length); }
+function renderLock() {
+  const el = $('#lockBar'), g = $('#grid'); if (!el || !g) return;
+  g.classList.toggle('locked', !!S.locked);
+  el.innerHTML = S.locked
+    ? `<div class="lockbar locked">${ms('lock', 'fill')}<span class="grow">내 시간 고정됨 <span class="hint" style="font-weight:400">· 칸을 누르면 누가 되는지 보여요</span></span><button class="btn small primary" data-act="unlock">${ms('edit')}고치기</button></div>`
+    : (S.name && hasMine()) ? `<div class="lockbar">${ms('edit')}<span class="grow">칠하는 중 · 자동 저장돼요</span><button class="btn small dark" data-act="lock">${ms('lock')}다 했어요 (고정)</button></div>` : '';
 }
 
 // ── 격자 그리기 ──
@@ -647,7 +663,7 @@ function renderGrid() {
   const rowH = unit >= 60 ? 46 : 34;
   g.style.gridTemplateColumns = `44px repeat(${m.dates.length}, minmax(52px, 1fr))`;
   let html = '<div class="corner"></div>';
-  for (const d of m.dates) { const dt = parseYmd(d); html += `<div class="dh ${dt.getDay() === 0 ? 'sun' : ''}"><b>${DOW[dt.getDay()]}</b><span>${dt.getMonth() + 1}/${dt.getDate()}</span></div>`; }
+  for (const d of m.dates) { const dt = parseYmd(d); html += `<button class="dh ${dt.getDay() === 0 ? 'sun' : ''}" data-act="dayWho" data-v="${d}" aria-label="${dateLabelDow(d)} 누가 되나 보기"><b>${DOW[dt.getDay()]}</b><span>${dt.getMonth() + 1}/${dt.getDate()}</span></button>`; }
   for (const [s, e] of rows) {
     html += `<div class="tl" style="height:${rowH}px">${s % 60 === 0 ? hm(s) : ''}</div>`;
     for (const d of m.dates) {
@@ -656,6 +672,7 @@ function renderGrid() {
     }
   }
   g.innerHTML = html;
+  renderLock();
   $('#unitSeg').innerHTML = [[60, '1시간'], [30, '30분']].map(([v, l]) => `<button class="${unit === v ? 'on' : ''}" data-act="vunit" data-v="${v}" aria-pressed="${unit === v}">${l}</button>`).join('');
   const ob = $('#ovBtn'); ob.style.background = ov ? 'var(--mint)' : ''; ob.setAttribute('aria-pressed', ov);
   $('#legend').innerHTML = ov
@@ -685,6 +702,7 @@ function bindGrid() {
   };
   g.addEventListener('pointerdown', (ev) => {
     const btn = ev.target.closest('.cell'); if (!btn || ev.button > 0) return;
+    if (S.locked) return; // 고정 중에는 칠하지 않고, 표를 자유롭게 밀 수 있어요
     ev.preventDefault();
     if (!S.name) { openName(); return; }
     const d = btn.dataset.d, s = +btn.dataset.s, e = +btn.dataset.e;
@@ -712,15 +730,16 @@ function bindGrid() {
   g.addEventListener('pointerup', end);
   g.addEventListener('pointercancel', end);
   g.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  g.addEventListener('click', (ev) => { const c = ev.target.closest('.cell'); if (S.locked && c) openSlot(c.dataset.d, +c.dataset.s, +c.dataset.e); });
   g.addEventListener('keydown', (ev) => {
     const btn = ev.target.closest('.cell');
     if (!btn || (ev.key !== 'Enter' && ev.key !== ' ')) return;
-    ev.preventDefault(); if (!S.name) { openName(); return; }
+    ev.preventDefault(); if (S.locked) return; if (!S.name) { openName(); return; }
     const full = cover(S.mine[btn.dataset.d] || [], +btn.dataset.s, +btn.dataset.e).kind === 'full';
     p = { mode: full ? 'sub' : 'add' }; apply(btn); p = null; afterPaint();
   });
 }
-function afterPaint() { renderTops(); renderPeopleMini(); scheduleSave(); }
+function afterPaint() { renderTops(); renderPeopleMini(); renderLock(); scheduleSave(); }
 
 function scheduleSave() {
   S.saveState = 'dirty'; renderSaveState();
@@ -948,6 +967,46 @@ function openTop(i) {
     </div>`);
 }
 
+// 칸별: 누가 되고 누가 안 되나
+function openSlot(date, s, e) {
+  const ev = everyone(), m = S.m;
+  const yes = [], part = [], no = [];
+  for (const p of ev) {
+    const c = cover(p.pairsOf(date), s, e);
+    if (c.kind === 'full') yes.push(p); else if (c.kind === 'part') part.push({ p, c }); else no.push(p);
+  }
+  const missing = (m.expected || []).filter((n) => !ev.some((p) => p.name === n));
+  const chip = (p, extra = '', cls = '') => `<span class="chip-btn who ${cls}">${esc(p.name)}${p.me ? ' (나)' : ''}${extra}</span>`;
+  const group = (ic, title, n, body, color) => `<div><div class="label" style="margin-bottom:6px">${ms(ic, 'fill')}<span>${title} ${n}명</span></div><div class="name-chips">${body || '<span class="hint">없어요</span>'}</div></div>`;
+  openSheet(`${sheetHead(`${dateLabelDow(date)} ${hm(s)}~${hm(e)}`, `칠한 ${ev.length}명 중 ${yes.length}명 가능`)}
+    <div class="stack">
+      ${group('check_circle', '돼요', yes.length, yes.map((p) => chip(p)).join(''))}
+      ${part.length ? group('timelapse', '일부만 돼요', part.length, part.map(({ p, c }) => chip(p, ` <small style="font-weight:500;opacity:.8">${hm(c.lo)}~${hm(c.hi)}</small>`, 'part')).join('')) : ''}
+      ${group('cancel', '안 돼요', no.length, no.map((p) => chip(p, '', 'no')).join(''))}
+      ${missing.length ? group('hourglass_empty', '아직 안 칠함', missing.length, missing.map((n) => `<span class="chip-btn who no">${esc(n)}</span>`).join('')) : ''}
+      <button class="btn" data-act="dayWho" data-v="${date}">${ms('view_timeline')}이날 하루 전체 보기</button>
+      ${S.locked ? '<p class="hint" style="margin:0;text-align:center">내 시간을 바꾸려면 표 위의 "고치기"를 눌러 주세요</p>' : ''}
+    </div>`);
+}
+// 날짜별: 하루 동안 사람마다 언제 되나
+function openDay(date) {
+  const m = S.m, ev = everyone(), W = m.end - m.start;
+  const pos = (t) => ((t - m.start) / W * 100);
+  const step = W > 720 ? 240 : 120;
+  const marks = []; for (let t = Math.ceil(m.start / step) * step; t <= m.end; t += step) marks.push(t);
+  const rows = ev.map((p) => {
+    const pr = p.pairsOf(date);
+    return `<div class="tl-name ${pr.length ? '' : 'no'}">${esc(p.name)}</div>
+      <div class="tl-bar">${pr.map(([a, b]) => `<i style="left:${pos(Math.max(a, m.start))}%;width:${pos(Math.min(b, m.end)) - pos(Math.max(a, m.start))}%"></i>`).join('')}</div>
+      <div></div><div class="hint" style="margin-top:-4px">${pr.length ? pr.map(([a, b]) => hm(a) + '~' + hm(b)).join(', ') : '안 돼요'}</div>`;
+  }).join('');
+  const missing = (m.expected || []).filter((n) => !ev.some((p) => p.name === n));
+  const okN = ev.filter((p) => p.pairsOf(date).length).length;
+  openSheet(`${sheetHead(`${dateLabelDow(date)} 누가 되나`, `칠한 ${ev.length}명 중 ${okN}명이 이날 돼요`)}
+    ${ev.length ? `<div class="tl-grid"><div></div><div class="tl-scale">${marks.map((t) => `<span>${t / 60}시</span>`).join('')}</div>${rows}</div>` : `<div class="empty">${emptyArt()}아직 아무도 칠하지 않았어요</div>`}
+    ${missing.length ? `<p class="hint" style="margin:12px 0 0">${ms('hourglass_empty')} 아직 안 칠함: ${missing.map(esc).join(', ')}</p>` : ''}`);
+}
+
 // 참여자
 function openPeople() {
   const ev = everyone(), m = S.m;
@@ -968,6 +1027,7 @@ function openPeople() {
 // 카톡 글 붙여넣기
 function openPaste() {
   if (!S.name) { openName(); return; }
+  if (S.locked) { toast('고정돼 있어요. 먼저 "고치기"를 눌러 주세요'); return; }
   let parsed = null;
   openSheet(`${sheetHead('카톡 글로 채우기', '단톡방에 쓴 가능 시간을 그대로 붙여 넣어요')}
     <div class="stack">
@@ -1161,6 +1221,9 @@ document.addEventListener('click', async (e) => {
     case 'install': openInstall(); break;
     case 'installNow': if (S.installEvt) { S.installEvt.prompt(); S.installEvt = null; closeSheet(); } break;
     case 'timeMachine': openTimeMachine(); break;
+    case 'dayWho': openDay(v); break;
+    case 'unlock': S.locked = false; renderLock(); toast('이제 고칠 수 있어요. 다 하면 "다 했어요"를 눌러 주세요'); break;
+    case 'lock': clearTimeout(S.saveTimer); await saveMine(); S.locked = true; renderLock(); toast('고정했어요. 실수로 눌러도 바뀌지 않아요'); break;
     case 'tmRestore': tmRestore(+v); break;
     case 'shareApp': {
       const t = '모임 시간 맞출 때 써 봐요! 로그인 없이 링크 하나로, 되는 시간만 칠하면 모두 되는 시간을 찾아 줘요.';

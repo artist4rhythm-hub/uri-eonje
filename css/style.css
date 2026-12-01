@@ -1,4 +1,5 @@
-/* 우리 언제 만날까? — 화면 꾸밈 v1.3
+/* 우리 언제 만날까? — 화면 꾸밈 v1.4
+   v1.4 (2026-12-02): 표 머리·시간 줄 고정(표 안에서 스크롤), 칠한 사람 띠, 고정 띠
    v1.3 (2026-12-02): 달력이 말풍선, 홈 화면 설치 카드, 공지 띠, 관리자 화면
    v1.2 (2026-11-28): 첫 화면 소개(예시 격자 움직임·3단계), 모임 열기 단계 카드, 종류 아이콘 타일(줄바꿈), 기간 달력 표시
    v1 (2026-11-28): 처음 만듦. 공통 부품 규격(글자 6단계, 모서리 카드 14·단추 10·알약), 밝게/어둡게, 큰 글자 3단계
@@ -286,9 +287,23 @@ textarea.input { height: auto; min-height: 140px; padding: 12px 14px; line-heigh
 }
 .paint-head { display: flex; align-items: center; gap: 6px; padding: 0 4px 10px 10px; flex-wrap: wrap; }
 .paint-head .grow { flex: 1; min-width: 120px; }
-.grid-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
+.grid-scroll { overflow: auto; overscroll-behavior-x: contain; max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); min-height: 220px; border-radius: 10px; -webkit-overflow-scrolling: touch; }
+@media (min-width: 900px) { .grid-scroll { max-height: calc(100vh - 250px); } }
 .g { display: grid; gap: 4px; min-width: 100%; }
 .g .corner, .g .tl { position: sticky; left: 0; z-index: 2; background: var(--card); }
+.g .dh { position: sticky; top: 0; z-index: 3; background: var(--card); padding-top: 2px; box-shadow: 0 5px 0 var(--card); }
+.g .corner { top: 0; z-index: 4; box-shadow: 0 5px 0 var(--card); }
+.g.locked .cell { touch-action: auto; cursor: default; }
+.lockbar { display: flex; align-items: center; gap: 8px; margin: 0 4px 10px 8px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--bg-soft); font-size: var(--fs-2); font-weight: 600; }
+.lockbar.locked { background: var(--mint); }
+.lockbar > .ms { color: var(--primary); font-size: 18px; }
+.people-n { margin: 8px 16px 0; padding: 12px 14px; border-radius: 16px; background: var(--card); box-shadow: var(--shadow); }
+.chip-btn.who { background: var(--mint); height: 28px; }
+.chip-btn.who .ms { font-size: 16px; color: var(--primary); }
+.chip-btn.who.me { box-shadow: inset 0 0 0 1.5px var(--primary); }
+.g button.dh { border: 0; font-family: inherit; color: var(--ink); cursor: pointer; margin: 0; width: 100%; }
+.chip-btn.who.no { background: var(--chip); color: var(--muted); }
+.chip-btn.who.part { background: var(--heat1); }
 .g .dh { text-align: center; font-size: var(--fs-1); line-height: 1.25; padding-bottom: 4px; }
 .g .dh b { display: block; font-size: var(--fs-2); }
 .g .dh.sun b { color: #B3412E; }
@@ -394,3 +409,4 @@ textarea.input { height: auto; min-height: 140px; padding: 12px 14px; line-heigh
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+.lockbar .btn { flex: none; white-space: nowrap; }
