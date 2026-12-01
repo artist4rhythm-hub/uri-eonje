@@ -2,6 +2,10 @@
 
 로그인 없이 링크 하나로, 다 같이 되는 시간을 찾는 앱이에요.
 
+- 주소 1 (GitHub Pages): https://artist4rhythm-hub.github.io/uri-eonje/
+- 주소 2 (Cloudflare Pages): https://uri-eonje.pages.dev/  ← GitHub에 올리면 자동으로 같이 바뀌어요
+- 관리자: 주소 뒤에 admin.html
+
 ## 할 수 있는 것 (v1, 모두 무료)
 - 모임 만들기: 이름·설명·종류, 날짜 고르기, 시간 범위(양 끝 당기기), 칸 크기 1시간/30분, 세부 시간(10·5·1분)
 - 칠하기: 되는 칸을 눌러 칠하고, 누른 채 끌면 여러 칸을 한 번에. 칸을 길게 누르면 분 단위로
