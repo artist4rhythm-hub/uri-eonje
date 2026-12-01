@@ -61,7 +61,7 @@ service cloud.firestore {
       }
     }
 
-    // 오류 알림판: 사용자 화면의 오류만 모아요 (입력한 자료는 보내지 않음). 읽기는 Firebase 콘솔에서만.
+    // 오류 알림판: 사용자 화면의 오류만 모아요 (입력한 자료는 보내지 않음). 읽기·지우기는 관리자 화면에서만.
     match /errors/{errorId} {
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['msg', 'src', 'at', 'ua', 'ver'])
