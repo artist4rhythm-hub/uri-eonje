@@ -1,0 +1,36 @@
+<!doctype html>
+<!--
+  우리 언제 만날까? — 관리자 화면 v1.3
+  v1.3 (2026-12-02): 처음 만듦. 현우(수퍼관리자)만 Google 로그인으로 들어와요.
+                     현황(숫자·최근 7일 그래프·최근 모임) · 관제탑(기능 켜고 끄기·공지 띠) · 오류 알림판
+-->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>관리자 · 우리 언제 만날까</title>
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..24,400,0..1,0&display=block">
+<link rel="stylesheet" href="css/style.css">
+<script>
+  (function () {
+    try {
+      var p = JSON.parse(localStorage.getItem('ue.prefs') || '{}');
+      var t = p.theme || 'system';
+      var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.dataset.size = p.size || 'm';
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+  <main class="app wide" id="admin" style="padding-bottom:40px">
+    <div class="empty" style="padding-top:30vh"><img src="img/dalryeok.svg" alt="" width="84" height="84">불러오는 중…</div>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/admin.js"></script>
+</body>
+</html>

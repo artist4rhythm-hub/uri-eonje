@@ -1,4 +1,7 @@
-// 우리 언제 만날까? — 화면과 동작 v1.2
+// 우리 언제 만날까? — 화면과 동작 v1.3
+// v1.3 (2026-12-02): 캐릭터 '달력이' 적용(첫 화면·로딩·빈 화면·확정), 홈 화면 설치 안내(기기별),
+//                    되돌리기(타임머신: 내 칠하기 최근 15개, 되돌리기도 되돌릴 수 있음),
+//                    관제탑 스위치(기능 켜고 끄기·공지 띠)를 관리자 화면에서 조절
 // v1.2 (2026-11-28): 첫 화면에 앱 소개(완성 화면 예시·3단계 안내) 추가, 모임 열기를 3단계로 나눔
 //                    (무슨 모임 / 언제: 기간·콕콕 / 몇 시: 시간 정하기·하루 종일), 종류 아이콘은 줄바꿈으로 다 보이게,
 //                    예시 문구를 일반적인 것으로, 바닥 글은 'artist4rhythm'만
@@ -27,7 +30,8 @@ const S = {
   m: null, people: [], mine: {}, mineLoaded: false, name: '', unsubs: [],
   view: { unit: null, overlay: null },
   saveTimer: null, saveState: 'idle',
-  installEvt: null
+  installEvt: null,
+  flags: { paste: true, fine: true, share: true, shareApp: true, notice: '' }
 };
 const prefs = LS.get('ue.prefs', { theme: 'system', size: 'm' });
 
@@ -40,6 +44,7 @@ window.addEventListener('unhandledrejection', (e) => S.store && S.store.logError
 (async function boot() {
   applyPrefs();
   try { S.store = await createStore(); } catch (e) { console.error(e); }
+  try { Object.assign(S.flags, await S.store.getFlags()); } catch (e) {}
   window.addEventListener('hashchange', route);
   route();
   setTimeout(() => { const l = $('#loader'); l.classList.add('hide'); setTimeout(() => l.remove(), 450); }, 350);
@@ -61,12 +66,20 @@ function route() {
   const m = h.match(/^m\/([a-z0-9]{6,20})/);
   const app = $('#app');
   app.hidden = false;
+  renderNotice();
   if (m) openMeeting(m[1], /[?&]new=1/.test(h));
   else if (/^new/.test(h)) renderWizard();
   else renderIntro();
   window.scrollTo(0, 0);
 }
 
+function renderNotice() {
+  let n = $('#notice');
+  if (!S.flags.notice) { if (n) n.remove(); return; }
+  if (!n) { n = document.createElement('div'); n.id = 'notice'; n.className = 'notice'; n.setAttribute('role', 'status'); document.body.prepend(n); }
+  n.innerHTML = `${ms('campaign', 'fill')}<span>${esc(S.flags.notice)}</span>`;
+}
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const meetUrl = (id) => location.href.split('#')[0] + '#/m/' + id;
 const appUrl = () => location.href.split('#')[0];
 
@@ -102,6 +115,7 @@ function renderIntro() {
       <button class="icon-btn" data-act="settings" aria-label="설정">${ms('settings')}</button>
     </header>
     <section class="intro-top">
+      <div class="char-row"><img class="char" src="img/dalryeok.svg" alt="캐릭터 달력이"><span class="bubble">언제 모일지, 제가 찾아 드릴게요!</span></div>
       <h1 class="intro-title">되는 시간만 칠하면,<br><span>모두 되는 시간</span>을 찾아 드려요</h1>
       <p class="intro-sub">단톡방에서 "언제 돼요?" 하나하나 묻지 마세요. 링크 하나 보내면 끝이에요.</p>
     </section>
@@ -129,6 +143,12 @@ function renderIntro() {
       <span>${ms('lock_open')}가입·로그인 없음</span><span>${ms('content_paste')}카톡 글 붙여넣기</span><span>${ms('timer')}1분 단위까지</span><span>${ms('calendar_add_on')}내 캘린더에 넣기</span>
     </div>
   </section>
+  ${isStandalone() ? '' : `<section class="section" style="padding:22px 20px 0">
+    <button class="install-card" data-act="install">
+      <img src="img/icon-192.png" alt="" width="48" height="48">
+      <span class="grow"><b>홈 화면에 앱으로 설치</b><span>앱처럼 바로 열려요 · 아이폰·안드로이드·컴퓨터</span></span>${ms('chevron_right')}
+    </button>
+  </section>`}
   ${recent.length ? `<section class="section stack" style="padding:26px 20px 0">
     <div class="label">${ms('history')}최근 모임</div>
     <div class="recent">${recent.slice(0, 5).map((r) => `<a href="#/m/${esc(r.id)}"><div class="recent-item">${ms('event_available')}<div class="grow" style="min-width:0"><div style="font-weight:600;font-size:var(--fs-3)">${esc(r.title)}</div><div class="hint">${new Date(r.at).toLocaleDateString('ko-KR')} 에 열어 봄</div></div>${ms('chevron_right')}</div></a>`).join('')}</div>
@@ -432,7 +452,7 @@ function renderDock(html, wide) {
 // ════════════════════════════════════════════
 function openMeeting(id, isNew) {
   S.page = 'meet';
-  S.m = null; S.people = []; S.mine = {}; S.mineLoaded = false; S.view = { unit: null, overlay: null }; S.askedName = !!isNew;
+  S.m = null; S.people = []; S.mine = {}; S.mineLoaded = false; S.lastSaved = null; S.view = { unit: null, overlay: null }; S.askedName = !!isNew;
   S.name = LS.get('ue.name.' + id, '');
   const app = $('#app');
   app.className = 'app wide';
@@ -458,6 +478,7 @@ function openMeeting(id, isNew) {
     const me = list.find((p) => p.id === S.store.uid);
     if (me && !S.mineLoaded) {
       S.mine = {}; for (const [k, v] of Object.entries(me.avail || {})) S.mine[k] = toPairs(v);
+      S.lastSaved = me.avail || {};
       if (!S.name) { S.name = me.name; LS.set('ue.name.' + id, me.name); }
       S.mineLoaded = true;
     }
@@ -517,7 +538,7 @@ function renderMeeting(soft) {
         <div class="grid-scroll"><div class="g" id="grid"></div></div>
         <div class="legend" id="legend"></div>
       </div>
-      <div class="tip">${ms(m.fine ? 'tune' : 'swipe')}<span>${m.fine ? `누른 채 끌면 여러 칸을 한 번에 · 칸을 <b>길게 누르면 ${m.step || 5}분 단위</b>로 골라요` : '누른 채로 끌면 여러 칸을 한 번에 칠해요'}</span></div>
+      <div class="tip">${ms(m.fine && S.flags.fine ? 'tune' : 'swipe')}<span>${m.fine && S.flags.fine ? `누른 채 끌면 여러 칸을 한 번에 · 칸을 <b>길게 누르면 ${m.step || 5}분 단위</b>로 골라요` : '누른 채로 끌면 여러 칸을 한 번에 칠해요'}</span></div>
     </div>
     <aside class="side stack only-wide">
       <div class="card" style="padding:16px">
@@ -528,7 +549,7 @@ function renderMeeting(soft) {
     </aside>
   </div>`;
   renderDock(`
-    <button class="btn big white" data-act="paste" style="flex:none;padding:0 14px">${ms('content_paste')}<span>카톡 글로 채우기</span></button>
+    ${S.flags.paste ? `<button class="btn big white" data-act="paste" style="flex:none;padding:0 14px">${ms('content_paste')}<span>카톡 글로 채우기</span></button>` : ''}
     <button class="btn big primary grow" data-act="share" data-v="status">${ms('forum')}단톡방에 알리기</button>`, true);
   const dock = $('#dock .dock-inner'); dock.insertAdjacentHTML('afterbegin', `<div class="save-state" id="saveState"></div>`);
   renderBanner(); renderTops(); renderGrid(); renderPeopleMini(); renderSaveState();
@@ -545,7 +566,7 @@ function renderBanner() {
   const c = S.m.confirmed;
   if (!c) { el.innerHTML = ''; return; }
   el.innerHTML = `<div class="banner" style="margin-bottom:4px">
-    <div class="row">${ms('event_available', 'fill')}<div class="grow"><div style="font-size:var(--fs-1);opacity:.85">시간이 정해졌어요!</div><div style="font-size:var(--fs-4);font-weight:700">${dateLabelDow(c.date)} ${hm(c.s)}~${hm(c.e)}</div></div></div>
+    <div class="row"><img src="img/dalryeok.svg" alt="" width="46" height="46" style="flex:none;background:#F2F0EB;border-radius:14px;padding:3px"><div class="grow"><div style="font-size:var(--fs-1);opacity:.85">시간이 정해졌어요!</div><div style="font-size:var(--fs-4);font-weight:700">${dateLabelDow(c.date)} ${hm(c.s)}~${hm(c.e)}</div></div></div>
     <div class="row" style="flex-wrap:wrap">
       <button class="btn gold" data-act="ics">${ms('calendar_add_on')}내 캘린더에 넣기</button>
       <button class="btn on-dark" data-act="share" data-v="confirm">${ms('forum')}알리기</button>
@@ -671,7 +692,7 @@ function bindGrid() {
     p = { mode: full ? 'sub' : 'add', last: btn, pending: btn, moved: false, timer: null };
     btn.classList.add('pressing');
     try { g.setPointerCapture(ev.pointerId); } catch (e2) {}
-    if (S.m.fine) p.timer = setTimeout(() => {
+    if (S.m.fine && S.flags.fine) p.timer = setTimeout(() => {
       if (p && p.pending) { btn.classList.remove('pressing'); const pd = p.pending; p = null; if (navigator.vibrate) navigator.vibrate(15); openFine(pd.dataset.d, +pd.dataset.s, +pd.dataset.e); }
     }, 480);
   });
@@ -711,10 +732,70 @@ async function saveMine() {
   S.saveState = 'saving'; renderSaveState();
   const avail = {};
   for (const d of S.m.dates) { const pr = norm(S.mine[d] || []); if (pr.length) avail[d] = toFlat(pr); }
-  try { await S.store.savePerson(S.m.id, { name: S.name, avail }); S.saveState = 'saved'; }
+  tmPush(S.m.id, S.lastSaved);
+  try { await S.store.savePerson(S.m.id, { name: S.name, avail }); S.saveState = 'saved'; S.lastSaved = avail; }
   catch (e) { console.error(e); S.saveState = 'error'; S.store.logError('save: ' + e.message, 'save'); }
   renderSaveState();
 }
+// ── 타임머신: 저장하기 직전 내 칠하기를 이 기기에 15개까지 보관 ──
+function tmKey(id) { return 'ue.tm.' + id; }
+function tmPush(id, avail) {
+  if (!avail) return;
+  const list = LS.get(tmKey(id), []);
+  const j = JSON.stringify(avail);
+  if (list[0] && JSON.stringify(list[0].avail) === j) return;
+  list.unshift({ at: Date.now(), avail });
+  LS.set(tmKey(id), list.slice(0, 15));
+}
+function availSummary(avail) {
+  const days = Object.keys(avail || {}).length;
+  const mins = Object.values(avail || {}).reduce((t, f) => t + toPairs(f).reduce((a, [x, y]) => a + y - x, 0), 0);
+  return days ? `${days}일 · ${Math.round(mins / 60 * 10) / 10}시간 칠함` : '아무것도 안 칠함';
+}
+function openTimeMachine() {
+  const id = S.m.id; const list = LS.get(tmKey(id), []);
+  openSheet(`${sheetHead('되돌리기 (타임머신)', '저장하기 직전 모습을 이 기기에 15개까지 보관해요')}
+    <div class="stack">
+      ${list.length ? list.map((v, i) => `<div class="parse-item">${ms('history')}<div class="grow"><b style="min-width:0">${new Date(v.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</b><div class="hint">${availSummary(v.avail)}</div></div><button class="btn small" data-act="tmRestore" data-v="${i}">${ms('restore')}이걸로</button></div>`).join('')
+        : `<div class="empty">${emptyArt()}아직 보관된 기록이 없어요.<br>칠하고 저장하면 그 전 모습이 여기 쌓여요.</div>`}
+      ${list.length ? '<p class="hint" style="margin:0">되돌려도 지금 모습이 다시 맨 위에 보관돼서, 되돌린 것도 다시 되돌릴 수 있어요.</p>' : ''}
+    </div>`);
+}
+function tmRestore(i) {
+  const id = S.m.id; const list = LS.get(tmKey(id), []); const v = list[i]; if (!v) return;
+  const cur = {}; for (const d of S.m.dates) { const pr = norm(S.mine[d] || []); if (pr.length) cur[d] = toFlat(pr); }
+  list.splice(i, 1); LS.set(tmKey(id), list);
+  tmPush(id, cur);
+  S.mine = {}; for (const [k, f] of Object.entries(v.avail)) S.mine[k] = toPairs(f);
+  closeSheet(); renderGrid(); afterPaint(); toast('되돌렸어요');
+}
+
+// ── 홈 화면 설치 안내 ──
+function openInstall() {
+  const ua = navigator.userAgent;
+  const dev = /iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && 'ontouchend' in document) ? 'ios' : /android/i.test(ua) ? 'android' : 'pc';
+  const steps = {
+    ios: ['사파리(Safari)로 이 화면을 열어요', '아래쪽 가운데 <b>공유 단추</b>(네모에서 화살표가 위로)를 눌러요', '<b>"홈 화면에 추가"</b>를 누르고 오른쪽 위 <b>추가</b>'],
+    android: ['크롬(Chrome)으로 이 화면을 열어요', '오른쪽 위 <b>점 세 개(⋮)</b>를 눌러요', '<b>"앱 설치"</b> 또는 <b>"홈 화면에 추가"</b>를 눌러요'],
+    pc: ['크롬·엣지로 이 화면을 열어요', '주소창 오른쪽의 <b>설치 아이콘</b>(모니터에 화살표)을 눌러요', '<b>설치</b>를 누르면 바탕화면·시작 메뉴에 생겨요']
+  };
+  const tab = (k, l, ic) => `<button class="${dev === k ? 'on' : ''}" data-inst="${k}" style="flex:1">${ms(ic)} ${l}</button>`;
+  const body = (k) => `<ol class="how">${steps[k].map((t, i) => `<li><span class="how-n">${i + 1}</span><div><span style="font-size:var(--fs-3);color:var(--ink)">${t}</span></div></li>`).join('')}</ol>`;
+  openSheet(`${sheetHead('홈 화면에 앱으로 설치', '한 번만 해 두면 앱처럼 바로 열려요')}
+    <div class="stack">
+      <div class="maker"><img src="img/icon-192.png" alt=""><div class="grow"><div style="font-weight:700">우리 언제 만날까</div><div class="hint">홈 화면에 이렇게 생겨요</div></div></div>
+      ${S.installEvt ? `<button class="btn big primary" data-act="installNow">${ms('install_mobile')}지금 바로 설치</button>` : ''}
+      <div class="seg light" style="display:flex" role="group" aria-label="기기 고르기">${tab('ios', '아이폰', 'phone_iphone')}${tab('android', '안드로이드', 'android')}${tab('pc', '컴퓨터', 'computer')}</div>
+      <div id="instBody">${body(dev)}</div>
+    </div>`, (sh) => {
+      sh.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-inst]'); if (!b) return;
+        sh.querySelectorAll('[data-inst]').forEach((x) => x.classList.toggle('on', x === b));
+        $('#instBody').innerHTML = body(b.dataset.inst);
+      });
+    });
+}
+
 function renderSaveState() {
   const el = $('#saveState'); if (!el) return;
   const map = { idle: '', dirty: `${ms('edit')}고치는 중…`, saving: `${ms('sync')}저장 중…`, saved: `${ms('cloud_done')}자동 저장됨`, error: `${ms('error')}저장 못 함 · 인터넷을 확인해 주세요` };
@@ -946,7 +1027,7 @@ function openShare(kind) {
     <div class="stack">
       <div class="parse-item" style="white-space:pre-wrap;align-items:flex-start;line-height:1.6">${esc(text)}${esc(url)}</div>
       ${KAKAO_JS_KEY ? `<button class="btn big" data-sh="kakao" style="background:#FEE500;color:#191600">${ms('chat', 'fill')}카카오톡으로 보내기</button>` : ''}
-      ${navigator.share ? `<button class="btn big primary" data-sh="native">${ms('share')}${KAKAO_JS_KEY ? '다른 앱으로 보내기' : '카톡·문자·다른 앱으로 보내기'}</button>` : ''}
+      ${navigator.share && S.flags.share ? `<button class="btn big primary" data-sh="native">${ms('share')}${KAKAO_JS_KEY ? '다른 앱으로 보내기' : '카톡·문자·다른 앱으로 보내기'}</button>` : ''}
       <div class="row"><button class="btn grow" data-sh="copytext">${ms('content_copy')}글 복사</button><button class="btn grow" data-sh="copylink">${ms('link')}링크만 복사</button></div>
       ${kind === 'new' ? `<button class="btn big line" data-close>${ms('format_paint')}내 시간 먼저 칠하기</button>` : ''}
     </div>`, (sh) => {
@@ -991,14 +1072,15 @@ function openSettings() {
       <div class="label">${ms('event')}이 모임</div>
       <button class="btn" data-act="name" style="justify-content:flex-start">${ms('badge')}내 이름 바꾸기 <span class="hint" style="margin-left:auto">${esc(S.name || '없음')}</span></button>
       ${isOwner() ? `<button class="btn" data-act="editMeet" style="justify-content:flex-start">${ms('edit')}모임 이름·설명·참여자 고치기</button>` : ''}
+      <button class="btn" data-act="timeMachine" style="justify-content:flex-start">${ms('history')}되돌리기 (타임머신)</button>
       <button class="btn" data-act="copyLink" style="justify-content:flex-start">${ms('link')}모임 링크 복사</button>
       ${isOwner() ? '<p class="hint" style="margin:0">이 기기에서 만든 모임이라 고치기와 확정을 할 수 있어요.</p>' : ''}
     </div>` : ''}
     <div class="set-group">
       <button class="btn" data-act="install" style="justify-content:flex-start">${ms('install_mobile')}홈 화면에 앱으로 설치</button>
       <div class="maker"><img src="img/icon-192.png" alt=""><div class="grow"><div style="font-weight:700">우리 언제 만날까?</div><div class="hint">무료로 마음껏 쓰세요 · artist4rhythm</div></div></div>
-      <button class="btn primary" data-act="shareApp">${ms('favorite', 'fill')}이 앱을 지인에게 알리기</button>
-      <p class="hint" style="margin:0;text-align:center">${APP_VERSION}${S.store && S.store.mode === 'local' ? ' · 체험 모드 (이 기기 안에서만 저장돼요)' : ''}</p>
+      ${S.flags.shareApp ? '' : '<!--'}<button class="btn primary" data-act="shareApp">${ms('favorite', 'fill')}이 앱을 지인에게 알리기</button>${S.flags.shareApp ? '' : '-->'}
+      <p class="hint" style="margin:0;text-align:center">${APP_VERSION}${S.store && S.store.mode === 'local' ? ' · 체험 모드 (이 기기 안에서만 저장돼요)' : ''} · <a href="admin.html" style="color:var(--faint)">관리자</a></p>
     </div>`);
 }
 function openEditMeet() {
@@ -1076,10 +1158,10 @@ document.addEventListener('click', async (e) => {
       try { await S.store.removePerson(S.m.id, v); closeSheet(); toast('뺐어요'); } catch (err) { toast('빼지 못했어요'); }
       break;
     }
-    case 'install':
-      if (S.installEvt) { S.installEvt.prompt(); S.installEvt = null; }
-      else toast(/iphone|ipad/i.test(navigator.userAgent) ? '사파리 아래 공유 단추 → "홈 화면에 추가"를 눌러 주세요' : '브라우저 메뉴에서 "앱 설치" 또는 "홈 화면에 추가"를 눌러 주세요');
-      break;
+    case 'install': openInstall(); break;
+    case 'installNow': if (S.installEvt) { S.installEvt.prompt(); S.installEvt = null; closeSheet(); } break;
+    case 'timeMachine': openTimeMachine(); break;
+    case 'tmRestore': tmRestore(+v); break;
     case 'shareApp': {
       const t = '모임 시간 맞출 때 써 봐요! 로그인 없이 링크 하나로, 되는 시간만 칠하면 모두 되는 시간을 찾아 줘요.';
       if (navigator.share) { try { await navigator.share({ title: '우리 언제 만날까?', text: t, url: appUrl() }); } catch (err) {} }
@@ -1096,11 +1178,5 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
 function emptyArt() {
-  return `<svg viewBox="0 0 84 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="14" y="14" width="44" height="40" rx="8" fill="var(--mint)" stroke="var(--primary)"/>
-    <path d="M14 26h44M26 9v9M46 9v9" stroke="var(--primary)"/>
-    <rect x="22" y="33" width="8" height="7" rx="2" fill="var(--heat2)" stroke="none"/><rect x="34" y="33" width="8" height="7" rx="2" fill="var(--heat3)" stroke="none"/><rect x="46" y="33" width="6" height="7" rx="2" fill="var(--heat1)" stroke="none"/>
-    <path d="M68 12l2 4 4 1-3 3 1 4-4-2-4 2 1-4-3-3 4-1z" fill="var(--gold-bright)" stroke="none"/>
-    <circle cx="72" cy="40" r="2" fill="var(--gold-bright)" stroke="none"/><circle cx="8" cy="30" r="1.5" fill="var(--gold-bright)" stroke="none"/>
-  </svg>`;
+  return `<img src="img/dalryeok.svg" alt="" width="84" height="84" style="display:block">`;
 }

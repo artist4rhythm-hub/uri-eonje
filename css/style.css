@@ -1,4 +1,5 @@
-/* 우리 언제 만날까? — 화면 꾸밈 v1.2
+/* 우리 언제 만날까? — 화면 꾸밈 v1.3
+   v1.3 (2026-12-02): 달력이 말풍선, 홈 화면 설치 카드, 공지 띠, 관리자 화면
    v1.2 (2026-11-28): 첫 화면 소개(예시 격자 움직임·3단계), 모임 열기 단계 카드, 종류 아이콘 타일(줄바꿈), 기간 달력 표시
    v1 (2026-11-28): 처음 만듦. 공통 부품 규격(글자 6단계, 모서리 카드 14·단추 10·알약), 밝게/어둡게, 큰 글자 3단계
    v1.1 (2026-11-28): 어둡게 보기에서 빈 칸이 너무 안 보여서 칸 바탕·테두리를 조금 밝게 */
@@ -180,6 +181,34 @@ textarea.input { height: auto; min-height: 140px; padding: 12px 14px; line-heigh
 .feat .ms { font-size: 16px; color: var(--primary); }
 .foot { text-align: center; padding: 30px 22px 6px; font-size: var(--fs-1); color: var(--muted); }
 .foot span { color: var(--faint); }
+
+.char-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.char { width: 64px; height: 64px; flex: none; animation: bob 3.2s ease-in-out infinite; }
+@keyframes bob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-5px) rotate(2deg); } }
+.bubble { position: relative; background: var(--card); border-radius: 16px; padding: 10px 14px; font-size: var(--fs-2); font-weight: 600; box-shadow: var(--shadow-s); }
+.bubble::before { content: ''; position: absolute; left: -6px; top: 50%; width: 12px; height: 12px; background: var(--card); transform: translateY(-50%) rotate(45deg); }
+.install-card { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 18px; border: 1.5px dashed var(--primary); background: var(--card); color: var(--ink); text-align: left; }
+.install-card img { border-radius: 12px; flex: none; }
+.install-card b { display: block; font-size: var(--fs-3); }
+.install-card .grow > span { font-size: var(--fs-1); color: var(--muted); }
+.install-card > .ms { color: var(--primary); }
+.notice { display: flex; align-items: center; gap: 8px; justify-content: center; padding: 9px 16px; background: var(--gold-bright); color: #1E1606; font-size: var(--fs-2); font-weight: 600; text-align: center; }
+.notice .ms { font-size: 18px; }
+
+/* ── 관리자 화면 ─────────────────────────── */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.kpi { background: var(--card); border-radius: 16px; padding: 14px; box-shadow: var(--shadow); }
+.kpi small { display: block; font-size: var(--fs-1); color: var(--muted); }
+.kpi b { font-size: 1.6rem; }
+.bars { display: flex; align-items: flex-end; gap: 6px; height: 110px; padding-top: 10px; }
+.bars div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; font-size: 10px; color: var(--muted); }
+.bars i { width: 100%; max-width: 34px; border-radius: 8px 8px 4px 4px; background: var(--primary); min-height: 3px; }
+.bars div:last-child i { background: var(--gold-bright); }
+.list-row { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); font-size: var(--fs-2); }
+.list-row:first-child { border-top: 0; }
+.list-row .grow { min-width: 0; }
+.list-row .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.err-msg { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
 
 /* ── 모임 열기 단계 ──────────────────────── */
 .progress { display: flex; gap: 4px; margin-top: 6px; max-width: 180px; }

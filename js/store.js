@@ -1,4 +1,5 @@
-// 우리 언제 만날까? — 자료 저장소 v1
+// 우리 언제 만날까? — 자료 저장소 v1.3
+// v1.3 (2026-12-02): 관제탑 스위치(config/flags) 읽기 추가
 // v1 (2026-11-28): 처음 만듦. Firebase(익명 로그인 + Firestore 실시간) / 설정이 비어 있으면 이 기기 안 '체험 모드'
 import { firebaseConfig, APP_VERSION } from './config.js';
 
@@ -46,6 +47,7 @@ async function firebaseStore() {
     },
     savePerson(id, data) { return fs.setDoc(fs.doc(db, 'meetings', id, 'people', user.uid), { ...data, updatedAt: Date.now() }); },
     removePerson(id, uid) { return fs.deleteDoc(fs.doc(db, 'meetings', id, 'people', uid)); },
+    async getFlags() { const s = await fs.getDoc(fs.doc(db, 'config', 'flags')); return s.exists() ? s.data() : {}; },
     logError(msg, src) {
       try { fs.addDoc(fs.collection(db, 'errors'), { msg: String(msg).slice(0, 480), src: String(src || '').slice(0, 200), at: Date.now(), ua: navigator.userAgent.slice(0, 200), ver: APP_VERSION }); } catch (e) {}
     }
@@ -72,6 +74,7 @@ function localStore() {
     watchMeeting(id, cb) { return watch(() => { const m = read('m.' + id); cb(m ? { id, ...m } : null); }); },
     watchPeople(id, cb) { return watch(() => { const p = read('p.' + id) || {}; cb(Object.entries(p).map(([k, v]) => ({ id: k, ...v }))); }); },
     async savePerson(id, data) { const p = read('p.' + id) || {}; p[uid] = { ...data, updatedAt: Date.now() }; write('p.' + id, p); },
+    async getFlags() { return {}; },
     async removePerson(id, who) { const p = read('p.' + id) || {}; delete p[who]; write('p.' + id, p); },
     logError(msg) { console.warn('[오류 기록]', msg); }
   };
