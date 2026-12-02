@@ -1,6 +1,9 @@
-// 우리 언제 만날까? — 관리자 화면 v1.3
+// 우리 언제 만날까? — 관리자 화면 v1.10
+// v1.10 (2026-12-02): 사용량 현황 보강 — 7일·30일 흐름(새 모임 / 새로 칠한 사람 따로), 모임당 평균 인원·확정률 링,
+//                     모임 크기 나눔, 많이 쓰는 분위기·모임 종류 순위, 관제탑 '접속 수' 바로 가기
 // v1.3 (2026-12-02): 처음 만듦. Google 로그인(수퍼관리자만), 현황·관제탑·오류 알림판
 import { firebaseConfig, APP_VERSION } from './config.js';
+import { THEMES } from './themes.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/11.0.2/';
 const ADMINS = ['artist4rhythm@gmail.com'];
@@ -18,6 +21,7 @@ const FLAGS = [
 ];
 
 let fb, auth, fs, db, user, flags = {};
+let range = 7, cache = null;
 
 (async function boot() {
   const [{ initializeApp }, a, f] = await Promise.all([import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')]);
@@ -52,7 +56,8 @@ let fb, auth, fs, db, user, flags = {};
       const q = await fs.getDocs(fs.query(fs.collection(db, 'errors'), fs.limit(200)));
       await Promise.all(q.docs.map((d) => fs.deleteDoc(d.ref))); toast('모두 지웠어요'); loadErrors();
     }
-    if (k === 'reload') renderDash();
+    if (k === 'reload') { cache = null; renderDash(); }
+    if (k === 'range') { range = +b.dataset.v; drawUsage(); }
   });
 })();
 
@@ -80,7 +85,20 @@ async function renderDash() {
   <div class="meet-grid" style="padding:0 16px">
     <div class="main stack">
       <div class="kpis" id="kpis"></div>
-      <div class="card" style="padding:16px"><div class="label">${ms('bar_chart')}최근 7일 새 모임</div><div class="bars" id="bars"></div></div>
+      <div class="card" style="padding:16px">
+        <div class="row"><div class="label grow">${ms('monitoring')}사용량 흐름</div><div class="seg" role="group" aria-label="기간" id="rangeSeg"></div></div>
+        <div class="u-two">
+          <div><div class="hint u-cap">새로 연 모임 <b id="sumM"></b></div><div class="bars u-bars" id="barsM"></div></div>
+          <div><div class="hint u-cap">새로 칠한 사람 <b id="sumP"></b></div><div class="bars u-bars" id="barsP"></div></div>
+        </div>
+      </div>
+      <div class="u-grid">
+        <div class="card" style="padding:16px"><div class="label">${ms('event_available')}확정률</div><div id="confirmRing"></div></div>
+        <div class="card" style="padding:16px"><div class="label">${ms('groups')}모임 크기 (칠한 사람 수)</div><div id="sizes"></div></div>
+        <div class="card" style="padding:16px"><div class="label">${ms('palette')}많이 고른 분위기</div><div id="themesRank"></div></div>
+        <div class="card" style="padding:16px"><div class="label">${ms('category')}모임 종류</div><div id="tagsRank"></div></div>
+      </div>
+      <a class="card u-link" href="https://artist4rhythm-hub.github.io/hyunwoo-control/" target="_blank" rel="noopener">${ms('insights')}<div class="grow"><b>접속 수는 관제탑에서</b><div class="hint">하루 접속·화면별 숫자·시간대별 표 (관제탑 › 접속 수)</div></div>${ms('open_in_new')}</a>
       <div class="card" style="padding:16px"><div class="label">${ms('event')}최근 모임</div><div id="recent" style="margin-top:6px"></div></div>
     </div>
     <aside class="side stack">
@@ -117,31 +135,75 @@ async function saveFlags(patch, msg) {
   catch (e) { toast('저장하지 못했어요'); console.error(e); }
 }
 
+const DAY = 86400000;
+const dayStart = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 async function loadStats() {
-  const now = Date.now(), day = 86400000;
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  const weekAgo = start.getTime() - 6 * day;
   try {
-    const [total, people, week, recent] = await Promise.all([
-      fs.getCountFromServer(fs.collection(db, 'meetings')),
-      fs.getCountFromServer(fs.collectionGroup(db, 'people')),
-      fs.getDocs(fs.query(fs.collection(db, 'meetings'), fs.where('createdAt', '>=', weekAgo))),
-      fs.getDocs(fs.query(fs.collection(db, 'meetings'), fs.orderBy('createdAt', 'desc'), fs.limit(20)))
-    ]);
-    const weekDocs = week.docs.map((d) => d.data());
-    const today = weekDocs.filter((m) => m.createdAt >= start.getTime()).length;
-    const confirmed = recent.docs.filter((d) => d.data().confirmed).length;
+    if (!cache) {
+      const since = dayStart(Date.now()) - 29 * DAY;
+      // 모임: 최근 30일 + 최근 20개 / 참여자: 전체(모임별 인원·날짜별 흐름 계산용, 자료 내용은 쓰지 않아요)
+      const [total, recent, month, people] = await Promise.all([
+        fs.getCountFromServer(fs.collection(db, 'meetings')),
+        fs.getDocs(fs.query(fs.collection(db, 'meetings'), fs.orderBy('createdAt', 'desc'), fs.limit(20))),
+        fs.getDocs(fs.query(fs.collection(db, 'meetings'), fs.where('createdAt', '>=', since))),
+        fs.getDocs(fs.query(fs.collectionGroup(db, 'people'), fs.limit(5000)))
+      ]);
+      // 같은 모임 안 같은 이름(다른 기기로 다시 들어온 것)은 한 명으로 셈
+      const per = new Map();
+      people.docs.forEach((d) => {
+        const mid = d.ref.parent.parent.id, x = d.data(), key = mid + '\u0000' + (x.name || d.id);
+        const t = x.joinedAt || x.updatedAt || 0;
+        const old = per.get(key); if (!old || t < old.t) per.set(key, { mid, t });
+      });
+      const ppl = [...per.values()];
+      const count = new Map(); ppl.forEach((p) => count.set(p.mid, (count.get(p.mid) || 0) + 1));
+      cache = { total: total.data().count, recent: recent.docs.map((d) => ({ id: d.id, ...d.data() })), month: month.docs.map((d) => ({ id: d.id, ...d.data() })), ppl, count };
+    }
+    const c = cache, today = dayStart(Date.now());
+    const todayM = c.month.filter((m) => m.createdAt >= today).length;
+    const withPeople = c.month.filter((m) => (c.count.get(m.id) || 0) > 0);
+    const avg = withPeople.length ? (withPeople.reduce((n, m) => n + c.count.get(m.id), 0) / withPeople.length) : 0;
     $('#kpis').innerHTML = [
-      ['event', '전체 모임', total.data().count], ['today', '오늘 새 모임', today],
-      ['group', '전체 참여(칠한 사람)', people.data().count], ['event_available', '최근 20개 중 확정', confirmed]
-    ].map(([ic, l, v]) => `<div class="kpi"><small>${ms(ic)} ${l}</small><b>${v}</b></div>`).join('');
-    const buckets = Array.from({ length: 7 }, (_, i) => ({ t: weekAgo + i * day, n: 0 }));
-    weekDocs.forEach((m) => { const i = Math.floor((m.createdAt - weekAgo) / day); if (buckets[i]) buckets[i].n++; });
-    const max = Math.max(1, ...buckets.map((b) => b.n));
-    $('#bars').innerHTML = buckets.map((b) => { const d = new Date(b.t); return `<div><span>${b.n}</span><i style="height:${b.n / max * 80}%"></i><span>${d.getMonth() + 1}/${d.getDate()}</span></div>`; }).join('');
-    $('#recent').innerHTML = recent.docs.map((d) => { const m = d.data(); return `<div class="list-row">${ms(m.confirmed ? 'event_available' : 'event', m.confirmed ? 'fill' : '')}<div class="grow"><div class="t">${esc(m.title)}</div><div class="hint">${fmt(m.createdAt)} · ${m.dates.length}일 중에서${m.confirmed ? ' · 확정됨' : ''}</div></div><a class="btn small" href="./#/m/${d.id}" target="_blank" rel="noopener">열기</a></div>`; }).join('') || '<div class="hint">아직 모임이 없어요</div>';
-    void now;
+      ['event', '전체 모임', c.total, ''], ['today', '오늘 새 모임', todayM, ''],
+      ['group', '전체 칠한 사람', c.ppl.length, '같은 모임 같은 이름은 한 명'], ['diversity_3', '모임당 평균 인원', avg ? avg.toFixed(1) : '-', '최근 30일, 한 명 이상 칠한 모임']
+    ].map(([ic, l, v, t]) => `<div class="kpi" ${t ? `title="${t}"` : ''}><small>${ms(ic)} ${l}</small><b>${v}</b></div>`).join('');
+    drawUsage();
+    // 확정률 (최근 30일)
+    const conf = c.month.filter((m) => m.confirmed).length, n = c.month.length, pct = n ? Math.round(conf / n * 100) : 0;
+    $('#confirmRing').innerHTML = `<div class="u-ring-wrap"><span class="u-ring" style="background:conic-gradient(var(--primary) 0 ${pct}%, var(--chip) ${pct}% 100%)" role="img" aria-label="확정률 ${pct}%"><b>${pct}%</b></span>
+      <div class="hint">최근 30일 모임 ${n}개 중<br><b style="color:var(--ink);font-size:var(--fs-3)">${conf}개</b> 시간 확정</div></div>`;
+    // 모임 크기
+    const B = [['아직 0명', (k) => k === 0], ['1명', (k) => k === 1], ['2~3명', (k) => k >= 2 && k <= 3], ['4~6명', (k) => k >= 4 && k <= 6], ['7~10명', (k) => k >= 7 && k <= 10], ['11명 이상', (k) => k > 10]];
+    $('#sizes').innerHTML = hbars(B.map(([l, f]) => [l, c.month.filter((m) => f(c.count.get(m.id) || 0)).length]), '모임', false);
+    // 분위기 · 종류
+    const tally = (fn) => { const t = new Map(); c.month.forEach((m) => { const k = fn(m); t.set(k, (t.get(k) || 0) + 1); }); return [...t.entries()].sort((a, b) => b[1] - a[1]); };
+    const tname = (id) => (THEMES.find((x) => x.id === id) || THEMES[0]).name;
+    $('#themesRank').innerHTML = hbars(tally((m) => m.theme || 'forest').map(([k, v]) => [tname(k), v]), '모임', true);
+    $('#tagsRank').innerHTML = hbars(tally((m) => m.tag || '고르지 않음').map(([k, v]) => [k, v]), '모임', true);
+    $('#recent').innerHTML = c.recent.map((m) => `<div class="list-row">${ms(m.confirmed ? 'event_available' : 'event', m.confirmed ? 'fill' : '')}<div class="grow"><div class="t">${esc(m.title)}</div><div class="hint">${fmt(m.createdAt)} · ${(m.dates || []).length}일 · ${c.count.get(m.id) || 0}명 칠함${m.confirmed ? ' · 확정' : ''}</div></div><a class="btn small" href="./#/m/${m.id}" target="_blank" rel="noopener">열기</a></div>`).join('') || '<div class="hint">아직 모임이 없어요</div>';
   } catch (e) { console.error(e); $('#kpis').innerHTML = `<div class="hint">불러오지 못했어요: ${esc(e.message)}</div>`; }
+}
+// 7일·30일 흐름: 두 숫자는 크기가 달라서 그래프를 따로 그려요 (축 하나씩)
+function drawUsage() {
+  const c = cache; if (!c || !$('#barsM')) return;
+  $('#rangeSeg').innerHTML = [[7, '7일'], [30, '30일']].map(([v, l]) => `<button class="${range === v ? 'on' : ''}" data-a="range" data-v="${v}" aria-pressed="${range === v}">${l}</button>`).join('');
+  const start = dayStart(Date.now()) - (range - 1) * DAY;
+  const days = Array.from({ length: range }, (_, i) => start + i * DAY);
+  const bucket = (times) => { const a = days.map(() => 0); times.forEach((t) => { const i = Math.floor((dayStart(t) - start) / DAY); if (i >= 0 && i < range) a[i]++; }); return a; };
+  const m = bucket(c.month.map((x) => x.createdAt)), p = bucket(c.ppl.map((x) => x.t));
+  $('#sumM').textContent = m.reduce((a, b) => a + b, 0) + '개'; $('#sumP').textContent = p.reduce((a, b) => a + b, 0) + '명';
+  $('#barsM').innerHTML = vbars(days, m, '개'); $('#barsP').innerHTML = vbars(days, p, '명');
+}
+function vbars(days, vals, unit) {
+  const max = Math.max(1, ...vals), every = days.length > 10 ? 5 : 1;
+  return vals.map((v, i) => { const d = new Date(days[i]), lab = `${d.getMonth() + 1}/${d.getDate()}`, last = i === vals.length - 1;
+    return `<div class="${last ? 'now' : ''}" title="${lab} · ${v}${unit}"><span class="v">${v && (days.length <= 10 || v === max || last) ? v : ''}</span><i style="height:${v / max * 78}%"></i><span>${i % every === 0 || last ? lab : ''}</span></div>`; }).join('');
+}
+function hbars(rows, unit, hideZero) {
+  rows = rows.filter(([, v]) => !hideZero || v > 0);
+  if (!rows.length) return '<div class="hint" style="padding:10px 0">아직 자료가 없어요</div>';
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  return `<div class="hbars">${rows.slice(0, 8).map(([l, v]) => `<div class="hb" title="${esc(l)} · ${v}${unit}"><span class="l">${esc(l)}</span><span class="tr"><i style="width:${Math.max(2, v / max * 100)}%"></i></span><b>${v}</b></div>`).join('')}</div>`;
 }
 
 async function loadErrors() {

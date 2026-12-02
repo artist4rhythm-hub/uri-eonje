@@ -1,4 +1,5 @@
-/* 우리 언제 만날까? — 화면 꾸밈 v1.9
+/* 우리 언제 만날까? — 화면 꾸밈 v1.10
+   v1.10 (2026-12-02): 관리자 사용량 현황 그래프
    v1.9 (2026-12-02): 모임 화면이 기기 화면을 꽉 채움(표만 움직임·머리 줄 늘 보임), 상황 띠, 안내 서랍, 표 크게 보기, 모임 분위기(테마) 11가지
    v1.8 (2026-12-02): 손가락 — 한 손가락 칠하기·두 손가락 옮기기, 처음 안내 카드
    v1.7 (2026-12-02): 손가락 입력 — 칸은 밀기 허용(톡=칠하기), 끌어 칠하기 켜면 칸만 잠금, 표 안 스크롤이 바깥으로 안 번지게
@@ -635,3 +636,26 @@ html[data-sharp] .g { gap: 2px; }
 /* 먹과 한지 · 성소: 종이 결 느낌의 가는 테두리 */
 html[data-skin="ink"] .card, html[data-skin="holy"] .card { box-shadow: 0 0 0 1px var(--line), var(--shadow); }
 html[data-skin="holy"] .top-card.best, html[data-skin="holy"] .strip-btn.best, html[data-skin="holy"] .banner { box-shadow: inset 0 0 0 1.5px var(--gold-bright); }
+
+/* ══ 관리자 · 사용량 현황 (v1.10) ══ */
+.u-two { display: grid; grid-template-columns: 1fr; gap: 14px; margin-top: 10px; }
+@media (min-width: 700px) { .u-two { grid-template-columns: 1fr 1fr; } }
+.u-cap b { color: var(--ink); font-size: var(--fs-3); margin-left: 4px; }
+.u-bars { height: 130px; gap: 2px; }
+.u-bars div:last-child i { background: var(--primary); }
+.u-bars div.now i { background: var(--gold); }
+.u-bars .v { min-height: 12px; color: var(--ink); font-weight: 600; }
+.u-bars div span:last-child { white-space: nowrap; min-height: 12px; }
+.u-bars i { border-radius: 4px 4px 0 0; }
+.u-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.u-ring-wrap { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
+.u-ring { width: 92px; height: 92px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; }
+.u-ring b { width: 70px; height: 70px; border-radius: 50%; background: var(--card); display: flex; align-items: center; justify-content: center; font-size: var(--fs-4); }
+.hbars { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.hb { display: grid; grid-template-columns: 76px 1fr 28px; align-items: center; gap: 8px; font-size: var(--fs-2); }
+.hb .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.hb .tr { height: 12px; border-radius: 0 4px 4px 0; background: var(--chip); overflow: hidden; }
+.hb i { display: block; height: 100%; background: var(--primary); border-radius: 0 4px 4px 0; }
+.hb b { text-align: right; }
+.u-link { display: flex; align-items: center; gap: 12px; padding: 16px; text-decoration: none; color: var(--ink); }
+.u-link > .ms:first-child { color: var(--primary); font-size: 26px; }
