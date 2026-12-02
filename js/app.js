@@ -1,4 +1,9 @@
-// 우리 언제 만날까? — 화면과 동작 v1.8
+// 우리 언제 만날까? — 화면과 동작 v1.9
+// v1.9 (2026-12-02): 모임 화면이 기기 화면을 꽉 채워요 — 표만 움직이고 날짜 줄·시간 줄은 늘 보여요(화면 전체는 안 밀림),
+//                    칸 높이도 화면에 맞춰 늘어나요. 폰·패드 세로는 '지금 상황' 한 줄 띠(누르면 서랍),
+//                    안내·색 읽는 법·보기 설정은 ⓘ 단추 서랍으로, '표 크게 보기'(폰 가로는 자동).
+//                    모임 분위기(색 테마) 11가지 — 여는 사람이 고르고, 나중에 '모임 고치기'에서 바꿀 수 있어요.
+//                    ※ 저장된 자료는 그대로예요 (모임에 theme 한 칸만 더해짐)
 // v1.8 (2026-12-02): 손가락 동작을 명확하게 — 표 안에서 한 손가락 = 칠하기(쓸면 여러 칸), 두 손가락 = 표 옮기기.
 //                    칠하다가 두 번째 손가락이 닿으면 방금 칠한 칸은 되돌리고 옮기기로 바뀌어요. 처음 한 번 안내 카드.
 //                    (고정 중·'누가 되나 보기'에서는 칠하지 않으니 한 손가락으로 옮겨요)
@@ -25,6 +30,7 @@
 import { createStore } from './store.js';
 import { parseKakao } from './parse.js';
 import { KAKAO_JS_KEY, APP_VERSION } from './config.js';
+import { THEMES, themeOf, swatch, applyTheme } from './themes.js';
 import {
   DOW, hm, hmKo, ymd, parseYmd, dateLabelDow, dowOf, toPairs, toFlat, norm, addRange, subRange,
   cover, fullyCovers, slots, level, findBest, icsFor
@@ -72,7 +78,18 @@ function applyPrefs() {
   const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.size = prefs.size || 'm';
-  const meta = $('meta[name="theme-color"]'); if (meta) meta.content = dark ? '#0F1E1A' : '#1E3932';
+  const tv = applyTheme(skinNow(), dark);
+  const meta = $('meta[name="theme-color"]'); if (meta) meta.content = tv ? tv['theme-bar'] : (dark ? '#0F1E1A' : '#1E3932');
+}
+// 지금 화면에 입힐 분위기: 모임 화면은 그 모임 것, 모임 여는 중이면 고르는 중인 것, 그 밖은 기본(숲)
+function skinNow() {
+  if (S._editTheme) return S._editTheme;
+  if (S.page === 'meet') return (S.m && S.m.theme) || 'forest';
+  if (S.page === 'new') return (S.draft && S.draft.theme) || 'forest';
+  return 'forest';
+}
+function themePicker(cur) {
+  return `<div class="theme-grid" role="group" aria-label="분위기 고르기">${THEMES.map((t) => { const sw = swatch(t); return `<button class="theme-tile ${cur === t.id ? 'on' : ''}" data-act="theme" data-v="${t.id}" aria-pressed="${cur === t.id}"><span class="tw" style="background:${sw[3]}"><i style="background:${sw[0]}"></i><i style="background:${sw[1]}"></i><i style="background:${sw[2]}"></i></span><b>${t.name}</b><small>${t.mood}</small></button>`; }).join('')}</div>`;
 }
 function savePrefs() { LS.set('ue.prefs', prefs); applyPrefs(); }
 
@@ -84,9 +101,11 @@ function route() {
   const app = $('#app');
   app.hidden = false;
   renderNotice();
+  document.body.classList.remove('shell', 'focus');
   if (m) openMeeting(m[1], /[?&]new=1/.test(h));
   else if (/^new/.test(h)) renderWizard();
   else renderIntro();
+  applyPrefs();
   window.scrollTo(0, 0);
 }
 
@@ -197,7 +216,7 @@ function renderIntro() {
 // ════════════════════════════════════════════
 function newDraft() {
   return { step: 1, title: '', desc: '', tag: '', dmode: 'range', rs: null, re: null, picks: new Set(), month: 0,
-    tmode: 'set', preset: 'eve', start: 18 * 60, end: 24 * 60, unit: 30, fine: true, fstep: 5, names: [] };
+    tmode: 'set', preset: 'eve', start: 18 * 60, end: 24 * 60, unit: 30, fine: true, fstep: 5, names: [], theme: 'forest' };
 }
 const PRESETS = [['morning', '오전', 9 * 60, 12 * 60], ['day', '낮', 12 * 60, 18 * 60], ['eve', '저녁', 18 * 60, 24 * 60], ['work', '아침~저녁', 9 * 60, 18 * 60], ['custom', '직접 정하기', null, null]];
 function draftDates(d) {
@@ -255,6 +274,11 @@ function renderStep1() {
     <div class="step-card">
       <label class="step-label" for="fDesc">${ms('notes')}한 줄 설명 <span class="opt">(선택)</span></label>
       <input id="fDesc" class="input" maxlength="60" placeholder="예: 다음 달 활동 계획 세우기" value="${esc(d.desc)}">
+    </div>
+    <div class="step-card" style="grid-column:1/-1">
+      <div class="step-label">${ms('palette')}모임 분위기 <span class="opt">(선택 · 나중에 바꿀 수 있어요)</span></div>
+      <div id="themes">${themePicker(d.theme || 'forest')}</div>
+      <p class="hint" style="margin:10px 0 0">고르면 바로 이 화면에 입혀 보여요. 링크를 받은 사람들에게도 같은 분위기로 열려요.</p>
     </div>`;
   renderTags();
   $('#fTitle').addEventListener('input', (e) => { d.title = e.target.value; });
@@ -461,11 +485,19 @@ async function createMeeting(btn) {
   const start = d.tmode === 'all' ? 0 : d.start, end = d.tmode === 'all' ? 1440 : d.end;
   btn.disabled = true;
   try {
-    const id = await S.store.createMeeting({
+    const data = {
       title, desc: d.desc.trim().slice(0, 60), tag: d.tag, dates,
       start, end, unit: d.unit, fine: d.fine, step: d.fine ? d.fstep : 0,
       expected: d.names, confirmed: null, v: 1
-    });
+    };
+    const theme = themeOf(d.theme).id;
+    let id;
+    if (theme === 'forest') id = await S.store.createMeeting(data);
+    else {
+      // 분위기 저장이 막히면(규칙이 아직 옛것일 때) 분위기 없이라도 모임은 열리게
+      try { id = await S.store.createMeeting({ ...data, theme }); }
+      catch (e1) { S.store.logError('create-theme: ' + e1.message, 'create'); id = await S.store.createMeeting(data); }
+    }
     S.draft = null;
     location.hash = '#/m/' + id + '?new=1';
   } catch (e) {
@@ -499,9 +531,11 @@ function openMeeting(id, isNew) {
       app.innerHTML = `<div class="empty" style="padding-top:22vh">${emptyArt()}<b style="font-size:var(--fs-4);color:var(--ink)">모임을 찾을 수 없어요</b>링크가 바르게 복사됐는지 확인해 주세요.<a class="btn primary" href="#/" style="text-decoration:none;margin-top:8px">${ms('add')}새 모임 만들기</a></div>`;
       renderDock(''); return;
     }
+    const skinChanged = !S.m || S.m.theme !== m.theme;
     S.m = m;
     if (!S.view.unit) S.view.unit = m.unit || 30;
     remember(m);
+    if (skinChanged) applyPrefs();
     renderMeeting();
     if (first) {
       first = false;
@@ -576,6 +610,7 @@ function renderMeeting(soft) {
   const ev = everyone();
   const tagIcon = (TAGS.find((t) => t[1] === m.tag) || ['event_available'])[0];
   app.className = 'app wide';
+  document.body.classList.add('shell');
   app.innerHTML = `
   <header class="head">
     <a class="icon-btn" href="#/" aria-label="처음 화면">${ms('home')}</a>
@@ -588,27 +623,23 @@ function renderMeeting(soft) {
   </header>
   <div id="banner"></div>
   <div class="meet-grid">
-    <div class="main stack">
-      <div class="only-narrow">
-        <div class="label" style="padding:4px 20px 0">${ms('auto_awesome', 'fill')}<span style="color:var(--ink)">지금 가장 좋은 시간</span></div>
-        <div class="tops" id="topsN"></div>
-        <div class="people-n" id="peopleN"></div>
-      </div>
+    <div class="main">
+      <div class="strip only-narrow" id="strip"></div>
       <div class="paint card">
         <div class="seg light mode-tabs" id="modeSeg" role="group" aria-label="보기 바꾸기"></div>
-        <div class="paint-head">
-          <div class="grow">
-            <div class="label" id="modeLabel">내 시간 칠하기</div>
-            <button class="hint" data-act="name" style="border:0;background:none;padding:0;display:inline-flex;align-items:center;gap:2px;color:var(--primary);font-weight:600">${ms('person')}<span id="myName">${S.name ? esc(S.name) : '이름 적기'}</span></button>
+        <div class="paint-top">
+          <div class="paint-head">
+            <button class="name-btn" data-act="name" aria-label="내 이름">${ms('person')}<span id="myName">${S.name ? esc(S.name) : '이름 적기'}</span></button>
+            <div class="seg" role="group" aria-label="칸 크기" id="unitSeg"></div>
+            <button class="icon-btn" id="ovBtn" data-act="overlay" aria-label="다른 사람 겹쳐 보기">${ms('group')}</button>
+            <button class="icon-btn" data-act="help" aria-label="칠하는 법 · 색 읽는 법 · 보기 설정">${ms('help')}</button>
+            <button class="icon-btn" id="focusBtn" data-act="focus" aria-label="표 크게 보기"></button>
           </div>
-          <div class="seg" role="group" aria-label="칸 크기" id="unitSeg"></div>
-          <button class="icon-btn" id="ovBtn" data-act="overlay" aria-label="다른 사람 겹쳐 보기" style="width:var(--btn-s);height:var(--btn-s)">${ms('group')}</button>
+          <div id="lockBar"></div>
         </div>
-        <div id="lockBar"></div>
         <div class="grid-scroll"><div class="g" id="grid"></div></div>
         <div class="legend" id="legend"></div>
       </div>
-      <div class="tip">${ms('touch_app')}<span id="tipText"></span></div>
     </div>
     <aside class="side stack only-wide">
       <div class="card" style="padding:16px">
@@ -622,8 +653,11 @@ function renderMeeting(soft) {
     ${S.flags.paste ? `<button class="btn big white" data-act="paste" style="flex:none;padding:0 14px">${ms('content_paste')}<span>카톡 글로 채우기</span></button>` : ''}
     <button class="btn big primary grow" data-act="share" data-v="status">${ms('forum')}단톡방에 알리기</button>`, true);
   const dock = $('#dock .dock-inner'); dock.insertAdjacentHTML('afterbegin', `<div class="save-state" id="saveState"></div>`);
+  applyFocus();
   renderBanner(); renderTops(); renderGrid(); renderPeopleMini(); renderSaveState();
   bindGrid();
+  // 하루 종일 모임은 처음에 아침 8시쯤부터 보이게 (위로 밀면 새벽도 보여요)
+  if (m.start < 480 && m.end > 600) requestAnimationFrame(() => { const t = $('#grid .cell[data-s="480"]'), box = $('.grid-scroll'), dh = $('#grid .dh'); if (t && box) box.scrollTop = t.offsetTop - (dh ? dh.offsetHeight + 6 : 46); });
   if (!S.name && !S.askedName) {
     S.askedName = true;
     setTimeout(() => { if (!S.name && $('#sheetWrap').hidden && S.page === 'meet') openName(); }, 900);
@@ -635,13 +669,13 @@ function renderBanner() {
   const el = $('#banner'); if (!el) return;
   const c = S.m.confirmed;
   if (!c) { el.innerHTML = ''; return; }
-  el.innerHTML = `<div class="banner" style="margin-bottom:4px">
-    <div class="row"><img src="img/dalryeok.svg" alt="" width="46" height="46" style="flex:none;background:#F2F0EB;border-radius:14px;padding:3px"><div class="grow"><div style="font-size:var(--fs-1);opacity:.85">시간이 정해졌어요!</div><div style="font-size:var(--fs-4);font-weight:700">${dateLabelDow(c.date)} ${hm(c.s)}~${hm(c.e)}</div></div></div>
-    <div class="row" style="flex-wrap:wrap">
-      <button class="btn gold" data-act="ics">${ms('calendar_add_on')}내 캘린더에 넣기</button>
-      <button class="btn on-dark" data-act="share" data-v="confirm">${ms('forum')}알리기</button>
-      ${isOwner() ? `<button class="btn on-dark" data-act="unconfirm">${ms('undo')}확정 풀기</button>` : ''}
-    </div></div>`;
+  el.innerHTML = `<div class="banner one">
+    <img src="img/dalryeok.svg" alt="" width="34" height="34">
+    <div class="grow"><span class="bk">시간이 정해졌어요!</span> <b>${dateLabelDow(c.date)} ${hm(c.s)}~${hm(c.e)}</b></div>
+    <button class="btn gold" data-act="ics" aria-label="내 캘린더에 넣기">${ms('calendar_add_on')}<span class="bl">캘린더</span></button>
+    <button class="btn on-dark" data-act="share" data-v="confirm" aria-label="단톡방에 알리기">${ms('forum')}<span class="bl">알리기</span></button>
+    ${isOwner() ? `<button class="btn on-dark" data-act="unconfirm" aria-label="확정 풀기">${ms('undo')}<span class="bl">풀기</span></button>` : ''}
+  </div>`;
 }
 
 function topCards() {
@@ -669,6 +703,89 @@ function renderTops() {
   S._best = best;
   const n = $('#topsN'), w = $('#topsW');
   if (n) n.innerHTML = html; if (w) w.innerHTML = html;
+  renderStrip();
+}
+// 좁은 화면: '지금 상황' 한 줄 띠 (누르면 서랍으로 자세히)
+function renderStrip() {
+  const el = $('#strip'); if (!el) return;
+  const best = (S._best || [])[0], ev = everyone(), total = ev.length;
+  const all = best && best.count >= total;
+  const txt = best
+    ? `${ms(all ? 'star' : 'group', 'fill')}<span class="t"><b>${all ? '모두 가능' : best.count + '/' + total + '명'}</b> · ${dateLabelDow(best.date)} ${hm(best.s)}~${hm(best.e)}</span>`
+    : `${ms('auto_awesome')}<span class="t">${total ? '아직 겹치는 시간이 없어요' : '첫 번째로 칠해 보세요'}</span>`;
+  el.innerHTML = `<button class="strip-btn ${best ? 'best' : ''}" data-act="overview" aria-label="가장 좋은 시간 자세히 보기">${txt}${ms('expand_more')}</button>
+    <button class="strip-btn ppl" data-act="overview" aria-label="칠한 사람 ${total}명 보기">${ev.slice(0, 4).map((p) => `<i class="pdot" style="--pc:${col(p.name)}"></i>`).join('')}<b>${total}명</b></button>`;
+}
+function openOverview() {
+  openSheet(`${sheetHead('지금 상황', '가장 좋은 시간과 칠한 사람')}
+    <div class="side sheet-side">
+      <div class="label">${ms('auto_awesome', 'fill')}지금 가장 좋은 시간</div>
+      <div class="tops" id="topsN"></div>
+      <div id="peopleN" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)"></div>
+    </div>
+    <button class="btn big primary" data-close style="margin-top:16px;width:100%">${ms('grid_on')}표에서 보기</button>`);
+  renderTops(); renderPeopleMini();
+}
+// 표 크게 보기: 화면 머리·상황 띠·아래 단추 줄을 숨기고 표만 꽉 차게 (폰 가로처럼 낮은 화면은 자동)
+const focusOn = () => (S.view.focus === undefined || S.view.focus === null ? window.innerHeight <= 520 : !!S.view.focus);
+function applyFocus() {
+  if (S.page !== 'meet') return;
+  const on = focusOn();
+  document.body.classList.toggle('focus', on);
+  const b = $('#focusBtn'); if (b) { b.innerHTML = ms(on ? 'fullscreen_exit' : 'fullscreen'); b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', on ? '표 크게 보기 끝내기' : '표 크게 보기'); }
+  fitRows();
+}
+window.addEventListener('resize', () => { if (S.page === 'meet') applyFocus(); });
+// 칸 높이를 화면에 맞추기: 줄 수가 적으면 남는 높이만큼 칸을 키워요 (너무 크지는 않게)
+function fitRows() {
+  const g = $('#grid'); if (!g || !S.m) return;
+  const box = g.closest('.grid-scroll'); if (!box) return;
+  const unit = unitNow(), base = unit >= 60 ? 46 : 34;
+  const n = slots(S.m.start, S.m.end, unit).length || 1;
+  const dh = g.querySelector('.dh');
+  const avail = box.clientHeight - (dh ? dh.offsetHeight : 40) - 8;
+  const rh = Math.max(base, Math.min(78, Math.floor(avail / n) - 4));
+  if (g.style.getPropertyValue('--rh') !== rh + 'px') g.style.setProperty('--rh', rh + 'px');
+}
+function legendHtml(ov) {
+  return ov
+    ? `<span><i style="background:var(--heat1)"></i>조금</span><span><i style="background:var(--heat2)"></i>절반 이상</span><span><i style="background:var(--heat3)"></i>모두</span>
+       <span><span class="ld" style="display:inline-block"></span>점 하나 = 한 명</span><span><span class="ld hollow" style="display:inline-block"></span>일부만</span>
+       <span><i style="box-shadow:inset 0 0 0 2px var(--primary)"></i>나</span>`
+    : `<span><i style="background:var(--primary)"></i>내가 되는 시간</span><span>${ms('group', '')} 단추로 다른 사람 겹쳐 보기</span>`;
+}
+// ⓘ 서랍: 보기 설정 · 칠하는 법 · 색 읽는 법
+function openHelp() {
+  const touch = coarse(), unit = unitNow(), ov = overlayOn(), fine = S.m.fine && S.flags.fine;
+  const li = (ic, t) => `<li>${ms(ic)}<span>${t}</span></li>`;
+  openSheet(`${sheetHead('표 쓰는 법 · 보기 설정')}
+    <div id="helpSheet" class="stack" style="gap:10px">
+    <div class="drawer-box">
+      <div class="opt-row">${ms('crop_square')}<span class="grow">칸 크기</span>
+        <div class="seg" role="group" aria-label="칸 크기">${[[60, '1시간'], [30, '30분']].map(([v, l]) => `<button class="${unit === v ? 'on' : ''}" data-act="vunit" data-v="${v}" aria-pressed="${unit === v}">${l}</button>`).join('')}</div></div>
+      <div class="opt-row">${ms('group')}<div class="grow">다른 사람 겹쳐 보기<div class="hint">겹칠수록 칸이 진해져요</div></div>
+        <button class="switch" role="switch" aria-checked="${ov}" aria-label="다른 사람 겹쳐 보기" data-act="overlay"></button></div>
+      <div class="opt-row">${ms('fullscreen')}<div class="grow">표 크게 보기<div class="hint">위아래 단추를 숨기고 표만 꽉 차게</div></div>
+        <button class="switch" role="switch" aria-checked="${focusOn()}" aria-label="표 크게 보기" data-act="focus"></button></div>
+    </div>
+    <details class="drawer" open><summary>${ms('touch_app')}<span class="grow">칠하는 법</span><span class="hint">${touch ? '한 손가락 · 두 손가락' : '누른 채 끌기'}</span>${ms('expand_more', 'chev')}</summary>
+      <ul class="help-list">${touch
+        ? li('touch_app', '<b>한 손가락</b>으로 톡 누르면 한 칸, 쓸면 여러 칸이 칠해져요') + li('pan_tool', '<b>두 손가락</b>으로 밀면 표가 움직여요 (날짜 줄·시간 줄은 늘 보여요)')
+        : li('mouse', '칸을 누르면 한 칸, <b>누른 채 끌면</b> 여러 칸이 칠해져요') + li('swipe_vertical', '표는 마우스 휠로 움직여요 (날짜 줄·시간 줄은 늘 보여요)')}
+        ${li('ink_eraser', '칠한 칸을 다시 누르면 지워져요')}
+        ${fine ? li('timer', `칸을 <b>길게 누르면 ${S.m.step || 5}분 단위</b>로 고를 수 있어요`) : ''}
+        ${li('lock', '다 칠했으면 <b>"다 했어요 (고정)"</b> — 실수로 눌러도 안 바뀌어요. 자동으로 저장돼요')}</ul>
+    </details>
+    <details class="drawer"><summary>${ms('palette')}<span class="grow">색과 점 읽는 법</span>${ms('expand_more', 'chev')}</summary>
+      <div class="legend in-help">${legendHtml(true)}</div>
+      <ul class="help-list">${li('circle', '칸 안의 색 점은 사람마다 정해진 색이에요 (들어온 순서대로)')}</ul>
+    </details>
+    <details class="drawer"><summary>${ms('groups')}<span class="grow">누가 되는지 보기</span>${ms('expand_more', 'chev')}</summary>
+      <ul class="help-list">${li('tab', '<b>"누가 되나 보기"</b> 탭에서 칸을 누르면 되는 사람·안 되는 사람이 나와요')}
+        ${li('calendar_today', '날짜(표 머리)를 누르면 그날 사람별 막대가 보여요')}
+        ${li('person_search', '이름표를 누르면 그 사람이 칠한 칸만 색으로 보여요')}</ul>
+    </details>
+    </div>`);
 }
 
 function renderPeopleMini() {
@@ -700,7 +817,7 @@ function renderLock() {
   }
   el.innerHTML = S.locked
     ? `<div class="lockbar locked">${ms('lock', 'fill')}<span class="grow">내 시간 고정됨</span><button class="btn small primary" data-act="unlock">${ms('edit')}고치기</button></div>`
-    : S.name ? `<div class="lockbar">${ms('edit')}<span class="grow">칠하는 중 · 자동 저장돼요${coarse() ? `<span class="hint finger-hint"> · ${ms('touch_app')}칠하기 ${ms('pan_tool')}옮기기</span>` : ''}</span><button class="btn small dark" data-act="lock" ${hasMine() ? '' : 'disabled'}>${ms('lock')}다 했어요 (고정)</button></div>` : '';
+    : S.name ? `<div class="lockbar">${ms('edit')}<span class="grow">칠하는 중 · 자동 저장돼요</span><button class="btn small dark" data-act="lock" ${hasMine() ? '' : 'disabled'}>${ms('lock')}다 했어요 (고정)</button></div>` : '';
 }
 // ── 격자 그리기 ──
 function unitNow() { return S.view.unit || S.m.unit || 30; }
@@ -745,27 +862,25 @@ function renderGrid() {
   const unit = unitNow(), ov = overlayOn();
   const ev = everyone(), total = ev.length;
   const rows = slots(m.start, m.end, unit);
-  const rowH = unit >= 60 ? 46 : 34;
+  const rowH = 'var(--rh)';
   g.style.gridTemplateColumns = `44px repeat(${m.dates.length}, minmax(52px, 1fr))`;
   let html = '<div class="corner"></div>';
   for (const d of m.dates) { const dt = parseYmd(d); html += `<button class="dh ${dt.getDay() === 0 ? 'sun' : ''}" data-act="dayWho" data-v="${d}" aria-label="${dateLabelDow(d)} 누가 되나 보기"><b>${DOW[dt.getDay()]}</b><span>${dt.getMonth() + 1}/${dt.getDate()}</span></button>`; }
   for (const [s, e] of rows) {
-    html += `<div class="tl" style="height:${rowH}px"><span>${s % 60 === 0 ? hm(s) : ''}</span></div>`;
+    html += `<div class="tl" style="height:${rowH}"><span>${s % 60 === 0 ? hm(s) : ''}</span></div>`;
     for (const d of m.dates) {
       const c = cellState(d, s, e, ev, total, ov);
-      html += `<button class="${c.cls}" style="height:${rowH}px;${c.style}" data-d="${d}" data-s="${s}" data-e="${e}" aria-label="${dateLabelDow(d)} ${hm(s)}~${hm(e)}, ${c.label}">${c.inner}</button>`;
+      html += `<button class="${c.cls}" style="height:${rowH};${c.style}" data-d="${d}" data-s="${s}" data-e="${e}" aria-label="${dateLabelDow(d)} ${hm(s)}~${hm(e)}, ${c.label}">${c.inner}</button>`;
     }
   }
   g.innerHTML = html;
+  fitRows();
   renderLock();
   renderDragBtn();
   $('#unitSeg').innerHTML = [[60, '1시간'], [30, '30분']].map(([v, l]) => `<button class="${unit === v ? 'on' : ''}" data-act="vunit" data-v="${v}" aria-pressed="${unit === v}">${l}</button>`).join('');
   const ob = $('#ovBtn'); ob.style.background = ov ? 'var(--mint)' : ''; ob.setAttribute('aria-pressed', ov);
-  $('#legend').innerHTML = ov
-    ? `<span><i style="background:var(--heat1)"></i>조금</span><span><i style="background:var(--heat2)"></i>절반 이상</span><span><i style="background:var(--heat3)"></i>모두</span>
-       <span><span class="ld" style="display:inline-block"></span>점 하나 = 한 명</span><span><span class="ld hollow" style="display:inline-block"></span>일부만</span>
-       <span><i style="box-shadow:inset 0 0 0 2px var(--primary)"></i>나</span>`
-    : `<span><i style="background:var(--primary)"></i>내가 되는 시간</span><span>${ms('group', '')} 단추로 다른 사람 겹쳐 보기</span>`;
+  $('#legend').innerHTML = legendHtml(ov);
+  fitRows();
 }
 function refreshCell(btn) {
   const d = btn.dataset.d, s = +btn.dataset.s, e = +btn.dataset.e;
@@ -867,6 +982,7 @@ function bindGrid() {
   g.addEventListener('click', (ev) => { const c = ev.target.closest('.cell'); if (!c) return;
     if (whoMode()) { S.sel = { d: c.dataset.d, s: +c.dataset.s, e: +c.dataset.e }; renderLock(); }
     else if (S.locked) toast('고정돼 있어요. 바꾸려면 "고치기", 누가 되는지는 "누가 되나 보기" 탭이에요'); });
+  if ('ResizeObserver' in window) new ResizeObserver(() => fitRows()).observe(box);
   g.addEventListener('keydown', (ev) => {
     const btn = ev.target.closest('.cell');
     if (!btn || (ev.key !== 'Enter' && ev.key !== ' ')) return;
@@ -889,7 +1005,7 @@ function renderDragBtn() {
     const c = document.createElement('button'); c.id = 'coach'; c.className = 'coach'; c.type = 'button';
     c.innerHTML = `<span class="coach-row">${ms('touch_app', 'fill')}<span><b>한 손가락</b>으로 쓸면 칠해지고</span></span><span class="coach-row">${ms('pan_tool', 'fill')}<span><b>두 손가락</b>으로 밀면 표가 움직여요</span></span><span class="coach-ok">알겠어요</span>`;
     c.addEventListener('click', () => { LS.set('ue.coach2', true); c.remove(); });
-    box.parentElement.insertBefore(c, box);
+    box.parentElement.appendChild(c);
   }
 }
 function afterPaint() { renderTops(); renderPeopleMini(); renderLock(); scheduleSave(); }
@@ -990,6 +1106,7 @@ function openSheet(html, onMount) {
 function closeSheet() {
   const w = $('#sheetWrap'); if (!w || w.hidden) return;
   w.hidden = true; $('#sheet').innerHTML = ''; document.body.style.overflow = '';
+  if (S._editTheme) { S._editTheme = null; applyPrefs(); } // 고치다 만 분위기는 되돌려요
 }
 const sheetHead = (title, sub) => `<div class="sheet-head"><div class="grow"><h2 class="sheet-title" id="sheetTitle">${title}</h2>${sub ? `<div class="hint">${sub}</div>` : ''}</div><button class="icon-btn" data-close aria-label="닫기" style="background:var(--chip);box-shadow:none">${ms('close')}</button></div>`;
 
@@ -1319,6 +1436,7 @@ function openEditMeet() {
       <label class="field"><span class="label">모임 이름</span><input id="eTitle" class="input" maxlength="40" value="${esc(m.title)}"></label>
       <label class="field"><span class="label">한 줄 설명</span><input id="eDesc" class="input" maxlength="60" value="${esc(m.desc || '')}"></label>
       <label class="field"><span class="label">누가 오나요? <span class="hint" style="font-weight:400">쉼표로 나눠 적기</span></span><input id="eNames" class="input" value="${esc((m.expected || []).join(', '))}"></label>
+      <div class="field"><span class="label">${ms('palette')}모임 분위기</span><div id="themes">${themePicker(m.theme || 'forest')}</div></div>
       <button class="btn big primary" data-act="saveMeet">${ms('check')}저장</button>
     </div>`);
 }
@@ -1362,8 +1480,17 @@ document.addEventListener('click', async (e) => {
     case 'addName': addName(); break;
     case 'delName': d.names.splice(+v, 1); renderNames(); break;
     case 'create': createMeeting(el); break;
-    case 'vunit': S.view.unit = +v; renderGrid(); break;
-    case 'overlay': S.view.overlay = !overlayOn(); renderGrid(); break;
+    case 'vunit': S.view.unit = +v; renderGrid(); if ($('#helpSheet')) openHelp(); break;
+    case 'overlay': S.view.overlay = !overlayOn(); renderGrid(); if ($('#helpSheet')) openHelp(); break;
+    case 'focus': S.view.focus = !focusOn(); applyFocus(); if ($('#helpSheet')) openHelp(); break;
+    case 'help': openHelp(); break;
+    case 'overview': openOverview(); break;
+    case 'theme': {
+      if (S.page === 'new' && d) d.theme = v; else S._editTheme = v;
+      applyPrefs();
+      const box = $('#themes'); if (box) box.innerHTML = themePicker(v);
+      break;
+    }
     case 'name': openName(); break;
     case 'saveName': saveName(); break;
     case 'applyUpdate': el.disabled = true; applyUpdate(); break;
@@ -1384,8 +1511,13 @@ document.addEventListener('click', async (e) => {
     case 'saveMeet': {
       const title = $('#eTitle').value.trim().slice(0, 40); if (!title) { toast('이름을 적어 주세요'); return; }
       const expected = $('#eNames').value.split(/[,\n]+/).map((x) => x.trim().slice(0, 20)).filter(Boolean).slice(0, 50);
-      try { await S.store.updateMeeting(S.m.id, { title, desc: $('#eDesc').value.trim().slice(0, 60), expected }); closeSheet(); toast('고쳤어요'); }
-      catch (err) { toast('고치지 못했어요'); }
+      const patch = { title, desc: $('#eDesc').value.trim().slice(0, 60), expected };
+      const th = S._editTheme && S._editTheme !== (S.m.theme || 'forest') ? themeOf(S._editTheme).id : null;
+      try {
+        try { await S.store.updateMeeting(S.m.id, th ? { ...patch, theme: th } : patch); }
+        catch (e1) { if (!th) throw e1; await S.store.updateMeeting(S.m.id, patch); toast('분위기는 아직 바꿀 수 없어요'); S._editTheme = null; closeSheet(); return; }
+        S._editTheme = null; closeSheet(); toast('고쳤어요');
+      } catch (err) { toast('고치지 못했어요'); }
       break;
     }
     case 'kick': {

@@ -1,5 +1,6 @@
 rules_version = '2';
-// 우리 언제 만날까? — Firestore 보안 규칙 v1.6
+// 우리 언제 만날까? — Firestore 보안 규칙 v1.9
+// v1.9 (2026-12-02): 모임에 '분위기(theme)' 한 칸을 저장할 수 있게 (만든 사람만 고칠 수 있는 것은 그대로)
 // v1.6 (2026-12-02): 참여자 기록에 '처음 들어온 시각(joinedAt)'을 함께 저장할 수 있게 (사람별 색 순서용)
 // v1.3 (2026-12-02): 관리자(수퍼관리자 Google 계정)만 모임 목록·참여 수·오류 알림판을 볼 수 있게,
 //                    관제탑 스위치(config) 읽기는 모두·쓰기는 관리자만
@@ -18,13 +19,14 @@ service cloud.firestore {
     }
     function str(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
     function meetingFields() {
-      return ['title', 'desc', 'tag', 'dates', 'start', 'end', 'unit', 'fine', 'step', 'expected', 'confirmed', 'owner', 'v', 'createdAt', 'updatedAt'];
+      return ['title', 'desc', 'tag', 'dates', 'start', 'end', 'unit', 'fine', 'step', 'expected', 'confirmed', 'owner', 'v', 'createdAt', 'updatedAt', 'theme'];
     }
     function validMeeting(d) {
       return d.keys().hasOnly(meetingFields())
         && str(d.title, 1, 40)
         && (!('desc' in d) || str(d.desc, 0, 60))
         && (!('tag' in d) || str(d.tag, 0, 10))
+        && (!('theme' in d) || str(d.theme, 1, 20))
         && d.dates is list && d.dates.size() >= 1 && d.dates.size() <= 31
         && d.start is int && d.end is int && d.start >= 0 && d.end <= 1440 && d.end > d.start
         && d.unit in [30, 60]
