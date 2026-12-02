@@ -1,4 +1,6 @@
-/* 우리 언제 만날까? — 화면 꾸밈 v1.6
+/* 우리 언제 만날까? — 화면 꾸밈 v1.7
+   v1.7 (2026-12-02): 손가락 입력 — 칸은 밀기 허용(톡=칠하기), 끌어 칠하기 켜면 칸만 잠금, 표 안 스크롤이 바깥으로 안 번지게
+   v1.7 (2026-12-02): 화면 크기별 배치 — 패드 세로(600~), 패드 가로·컴퓨터(900~), 큰 모니터(1400~), 폰 가로(낮은 화면)
    v1.6 (2026-12-02): 사람별 색 점·이름표, 카톡 안 브라우저 안내
    v1.5 (2026-12-02): 보기 탭·칸 정보 띠, 시간 줄 틈 메움
    v1.4 (2026-12-02): 표 머리·시간 줄 고정(표 안에서 스크롤), 칠한 사람 띠, 고정 띠
@@ -289,7 +291,7 @@ textarea.input { height: auto; min-height: 140px; padding: 12px 14px; line-heigh
 }
 .paint-head { display: flex; align-items: center; gap: 6px; padding: 0 4px 10px 10px; flex-wrap: wrap; }
 .paint-head .grow { flex: 1; min-width: 120px; }
-.grid-scroll { overflow: auto; overscroll-behavior-x: contain; max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); min-height: 220px; border-radius: 10px; -webkit-overflow-scrolling: touch; }
+.grid-scroll { overflow: auto; overscroll-behavior: contain; max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); min-height: 220px; border-radius: 10px; -webkit-overflow-scrolling: touch; }
 @media (min-width: 900px) { .grid-scroll { max-height: calc(100vh - 250px); } }
 .g { display: grid; gap: 4px; min-width: 100%; }
 .g .corner, .g .tl { position: sticky; left: 0; z-index: 2; background: var(--card); }
@@ -320,7 +322,7 @@ textarea.input { height: auto; min-height: 140px; padding: 12px 14px; line-heigh
 .slot-panel { margin: 0 4px 10px 8px; padding: 12px; border-radius: 12px; background: var(--bg-soft); }
 .slot-row { display: flex; align-items: flex-start; gap: 8px; }
 .slot-row > .label { flex: none; min-width: 74px; height: 28px; }
-.cell { position: relative; border: 0; border-radius: 9px; padding: 0; background: var(--cell-empty); touch-action: none; display: flex; align-items: flex-end; justify-content: center; gap: 2px; padding-bottom: 4px; transition: background .12s; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.cell { position: relative; border: 0; border-radius: 9px; padding: 0; background: var(--cell-empty); touch-action: manipulation; display: flex; align-items: flex-end; justify-content: center; gap: 2px; padding-bottom: 4px; transition: background .12s; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .cell.h0 { background: var(--heat0); box-shadow: inset 0 0 0 1px var(--line); }
 .cell.h1 { background: var(--heat1); }
 .cell.h2 { background: var(--heat2); }
@@ -440,3 +442,67 @@ button.chip-btn.who { cursor: pointer; }
 .inapp a, .inapp button { height: 52px; border-radius: 16px; border: 0; padding: 0 22px; font-size: 1rem; font-weight: 700; font-family: inherit; display: flex; align-items: center; justify-content: center; text-decoration: none; width: min(320px, 100%); }
 .inapp a { background: #E3B54A; color: #1E1606; }
 .inapp button { background: rgba(255,255,255,.12); color: #fff; }
+
+/* ══ 화면 크기별 배치 (v1.7) ══════════════════ */
+body:has(.app.home-bg) { background: var(--card); }
+/* 패드 세로 · 큰 폰 */
+@media (min-width: 600px) {
+  .app { max-width: 720px; }
+  .dock-inner { max-width: 720px; }
+  .app.wide, .dock.wide .dock-inner { max-width: 1120px; }
+  .how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .how li { flex-direction: column; align-items: flex-start; }
+  .how li > .ms { display: none; }
+  .tag-grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); }
+  .only-narrow { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 0 4px; align-items: start; }
+  .only-narrow > .label { grid-column: 1 / -1; }
+  .only-narrow .tops { padding-right: 8px; }
+  .only-narrow .people-n { margin: 4px 16px 0 0; }
+  .demo-grid { gap: 7px; } .dc { height: 38px; }
+}
+/* 패드 가로 · 컴퓨터 */
+@media (min-width: 900px) {
+  .app.intro { max-width: 1180px; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); column-gap: 28px; align-content: start; padding-left: 24px; padding-right: 24px; }
+  .app.intro > * { grid-column: 1 / -1; }
+  .app.intro > .hero { grid-column: 1; grid-row: 1; }
+  .app.intro > :nth-child(2) { grid-column: 2; grid-row: 1 / span 2; align-self: center; padding: 0 !important; }
+  .app.intro > :nth-child(3) { grid-column: 1; grid-row: 2; }
+  .app.intro .intro-title { font-size: 2.4rem; }
+  .app.intro .how { grid-template-columns: 1fr; }
+  .app.intro .how li { flex-direction: row; align-items: center; }
+  .app.intro .how li > .ms { display: inline-block; }
+  .app.intro .dc { height: 46px; } .app.intro .demo { padding: 22px; }
+  .app.intro .blob.b1 { right: auto; left: 55%; }
+  .app.intro .blob.b2 { right: auto; left: 40%; }
+  .app.wiz { max-width: 1040px; }
+  .app.wiz #wbody { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }
+  .app.wiz #wbody > .sum-pill, .app.wiz #wbody > .summary { grid-column: 1 / -1; }
+  .app.wiz .day { height: 46px; }
+  body:has(.app.wiz) .dock-inner { max-width: 1040px; }
+  body:has(.app.intro) .dock-inner { max-width: 420px; }
+  .app.wide, .dock.wide .dock-inner { max-width: 1500px; }
+  .meet-grid { grid-template-columns: minmax(0, 1fr) clamp(300px, 26vw, 400px); }
+  .only-narrow { display: none !important; }
+}
+/* 큰 모니터 */
+@media (min-width: 1400px) {
+  .app.wide, .dock.wide .dock-inner { max-width: 1760px; }
+  .meet-grid { gap: 28px; padding: 0 28px; }
+}
+/* 폰 가로처럼 낮은 화면: 아래 단추 줄을 고정하지 않고, 표가 화면 높이를 다 쓰게 */
+@media (max-height: 520px) {
+  .dock { position: static; background: none; padding-top: 12px; }
+  .app { padding-bottom: 8px; min-height: 0; }
+  .grid-scroll { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); }
+  .toast { bottom: 16px; }
+  .sheet { max-height: 96vh; }
+}
+@media (min-width: 600px) and (max-width: 899px) { .blob.b1 { display: none; } }
+
+/* 손가락 입력 (v1.7) */
+.g.drag .cell { touch-action: none; }
+.grid-scroll.drag { outline: 2.5px solid var(--primary); outline-offset: 2px; }
+.drag-btn { height: var(--btn-s); border: 1.5px solid var(--primary); background: var(--card); color: var(--primary); }
+.drag-btn.on { background: var(--primary); color: var(--primary-ink); }
+.drag-btn .ms { font-size: 18px; }
+@media (pointer: coarse) { .g .tl, .g .corner { touch-action: pan-x pan-y; } }

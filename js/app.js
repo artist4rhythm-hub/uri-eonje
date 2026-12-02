@@ -1,4 +1,7 @@
-// 우리 언제 만날까? — 화면과 동작 v1.6
+// 우리 언제 만날까? — 화면과 동작 v1.7
+// v1.7 (2026-12-02): 화면 크기별 배치 정리(패드·컴퓨터에서 폭을 다 쓰게, 폰 가로 화면 대응),
+//                    폰·패드 손가락 입력 정리: 어디를 밀어도 표가 움직이고, 톡 누르면 한 칸 칠하기,
+//                    '끌어 칠하기'를 켜면 쓸어서 여러 칸, 표 안에서 밀 때 바깥 화면이 같이 밀리지 않게
 // v1.6 (2026-12-02): 사람별 고정 색(들어온 순서대로 무지개 10색) — 이름표·칸의 점·날짜별 막대,
 //                    이름표를 누르면 그 사람(들)이 칠한 칸만 그 색으로 보기
 // v1.5 (2026-12-02): '누가 되나 보기' 탭(칸을 누르면 돼요·일부만·안 돼요 이름이 표 위에 바로),
@@ -130,7 +133,7 @@ function renderIntro() {
   S.page = 'intro';
   const recent = LS.get('ue.recent', []);
   const app = $('#app');
-  app.className = 'app home-bg';
+  app.className = 'app home-bg intro';
   const cell = (n, r, c) => {
     const lv = n >= 4 ? 3 : n >= 2 ? 2 : n >= 1 ? 1 : 0;
     return `<span class="dc ${n >= 4 ? 'best' : ''}" style="--c:var(--heat${lv});--d:${((r * 5 + c) * 0.12).toFixed(2)}s">${n >= 4 ? ms('star', 'fill') : ''}${'<i></i>'.repeat(n)}</span>`;
@@ -214,7 +217,7 @@ function renderWizard() {
   if (!S.draft) S.draft = newDraft();
   const d = S.draft;
   const app = $('#app');
-  app.className = 'app home-bg';
+  app.className = 'app home-bg wiz';
   const titles = ['무슨 모임이에요?', '언제쯤 모일까요?', '몇 시 사이로 할까요?'];
   app.innerHTML = `
   <header class="head">
@@ -596,13 +599,14 @@ function renderMeeting(soft) {
             <button class="hint" data-act="name" style="border:0;background:none;padding:0;display:inline-flex;align-items:center;gap:2px;color:var(--primary);font-weight:600">${ms('person')}<span id="myName">${S.name ? esc(S.name) : '이름 적기'}</span></button>
           </div>
           <div class="seg" role="group" aria-label="칸 크기" id="unitSeg"></div>
+          <button class="chip-btn drag-btn" id="dragBtn" data-act="dragPaint" aria-pressed="false" hidden>${ms('swipe')}끌어 칠하기</button>
           <button class="icon-btn" id="ovBtn" data-act="overlay" aria-label="다른 사람 겹쳐 보기" style="width:var(--btn-s);height:var(--btn-s)">${ms('group')}</button>
         </div>
         <div id="lockBar"></div>
         <div class="grid-scroll"><div class="g" id="grid"></div></div>
         <div class="legend" id="legend"></div>
       </div>
-      <div class="tip">${ms(m.fine && S.flags.fine ? 'tune' : 'swipe')}<span>${m.fine && S.flags.fine ? `누른 채 끌면 여러 칸을 한 번에 · 칸을 <b>길게 누르면 ${m.step || 5}분 단위</b>로 골라요` : '누른 채로 끌면 여러 칸을 한 번에 칠해요'} · 표를 밀 때는 <b>시간 줄</b>을 잡고 밀어요 · 누가 되는지는 <b>"누가 되나 보기"</b> 탭이나 날짜를 눌러요</span></div>
+      <div class="tip">${ms('touch_app')}<span id="tipText"></span></div>
     </div>
     <aside class="side stack only-wide">
       <div class="card" style="padding:16px">
@@ -678,6 +682,7 @@ function renderPeopleMini() {
 function hasMine() { return Object.values(S.mine).some((v) => v && v.length); }
 const whoMode = () => S.view.mode === 'who' || !!picked();
 function renderLock() {
+  setTimeout(renderDragBtn, 0);
   const el = $('#lockBar'), g = $('#grid'); if (!el || !g) return;
   g.classList.toggle('locked', !!S.locked || whoMode());
   const seg = $('#modeSeg');
@@ -693,7 +698,7 @@ function renderLock() {
   }
   el.innerHTML = S.locked
     ? `<div class="lockbar locked">${ms('lock', 'fill')}<span class="grow">내 시간 고정됨</span><button class="btn small primary" data-act="unlock">${ms('edit')}고치기</button></div>`
-    : (S.name && hasMine()) ? `<div class="lockbar">${ms('edit')}<span class="grow">칠하는 중 · 자동 저장돼요</span><button class="btn small dark" data-act="lock">${ms('lock')}다 했어요 (고정)</button></div>` : '';
+    : S.name ? `<div class="lockbar">${ms('edit')}<span class="grow">칠하는 중 · 자동 저장돼요</span><button class="btn small dark" data-act="lock" ${hasMine() ? '' : 'disabled'}>${ms('lock')}다 했어요 (고정)</button></div>` : '';
 }
 // ── 격자 그리기 ──
 function unitNow() { return S.view.unit || S.m.unit || 30; }
@@ -751,6 +756,7 @@ function renderGrid() {
   }
   g.innerHTML = html;
   renderLock();
+  renderDragBtn();
   $('#unitSeg').innerHTML = [[60, '1시간'], [30, '30분']].map(([v, l]) => `<button class="${unit === v ? 'on' : ''}" data-act="vunit" data-v="${v}" aria-pressed="${unit === v}">${l}</button>`).join('');
   const ob = $('#ovBtn'); ob.style.background = ov ? 'var(--mint)' : ''; ob.setAttribute('aria-pressed', ov);
   $('#legend').innerHTML = ov
@@ -769,44 +775,59 @@ function refreshCell(btn) {
 }
 
 // ── 칠하기 (끌기 · 길게 누르기) ──
+const coarse = () => matchMedia('(pointer: coarse)').matches;
+// 길게 눌러 창을 연 뒤 손가락을 떼면 생기는 '클릭'이 창 바깥(닫기)으로 가지 않게 한 번 막아요
+document.addEventListener('pointerup', () => { if (S.swallowUntil === Infinity) S.swallowUntil = Date.now() + 500; }, true);
+document.addEventListener('click', (e) => { if (S.swallowUntil && Date.now() < S.swallowUntil) { e.stopPropagation(); e.preventDefault(); S.swallowUntil = 0; } }, true);
 function bindGrid() {
   const g = $('#grid'); if (!g) return;
-  let p = null; // { mode, last, pending, timer, moved }
+  // 마우스: 누른 채 끌면 바로 여러 칸 칠하기
+  // 손가락·펜: 기본은 '밀면 표가 움직이고, 톡 누르면 한 칸' / '끌어 칠하기'를 켜면 쓸어서 여러 칸
+  let p = null;
   const cellAt = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.closest ? el.closest('#grid .cell') : null; };
   const apply = (btn) => {
     const d = btn.dataset.d, s = +btn.dataset.s, e = +btn.dataset.e;
     S.mine[d] = p.mode === 'add' ? addRange(S.mine[d] || [], s, e) : subRange(S.mine[d] || [], s, e);
     refreshCell(btn);
   };
+  const drop = () => { if (!p) return; clearTimeout(p.timer); clearTimeout(p.pt); if (p.pending) p.pending.classList.remove('pressing'); p = null; };
   g.addEventListener('pointerdown', (ev) => {
     const btn = ev.target.closest('.cell'); if (!btn || ev.button > 0) return;
     if (S.locked || whoMode()) return; // 고정 중·보기 탭에서는 칠하지 않고, 표를 자유롭게 밀 수 있어요
-    ev.preventDefault();
-    if (!S.name) { openName(); return; }
+    const touch = ev.pointerType === 'touch' || ev.pointerType === 'pen';
+    const tap = touch && !S.dragPaint;
+    if (!S.name) { if (!tap) { ev.preventDefault(); openName(); } else p = { tap, needName: true, x: ev.clientX, y: ev.clientY }; return; }
+    if (!tap) ev.preventDefault();
     const d = btn.dataset.d, s = +btn.dataset.s, e = +btn.dataset.e;
     const full = cover(S.mine[d] || [], s, e).kind === 'full';
-    p = { mode: full ? 'sub' : 'add', last: btn, pending: btn, moved: false, timer: null };
-    btn.classList.add('pressing');
-    try { g.setPointerCapture(ev.pointerId); } catch (e2) {}
+    p = { mode: full ? 'sub' : 'add', last: btn, pending: btn, tap, x: ev.clientX, y: ev.clientY, timer: null, pt: null };
+    if (tap) p.pt = setTimeout(() => { if (p && p.pending) p.pending.classList.add('pressing'); }, 110);
+    else { btn.classList.add('pressing'); try { g.setPointerCapture(ev.pointerId); } catch (e2) {} }
     if (S.m.fine && S.flags.fine) p.timer = setTimeout(() => {
-      if (p && p.pending) { btn.classList.remove('pressing'); const pd = p.pending; p = null; if (navigator.vibrate) navigator.vibrate(15); openFine(pd.dataset.d, +pd.dataset.s, +pd.dataset.e); }
+      if (p && p.pending) { const pd = p.pending; drop(); if (navigator.vibrate) navigator.vibrate(15); S.swallowUntil = Infinity; openFine(pd.dataset.d, +pd.dataset.s, +pd.dataset.e); }
     }, 480);
   });
   g.addEventListener('pointermove', (ev) => {
     if (!p) return;
+    if (p.tap) { if (Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > 8) drop(); return; } // 움직이면 '밀기'로 보고 칠하지 않아요
     const btn = cellAt(ev.clientX, ev.clientY);
     if (!btn || btn === p.last) return;
     if (p.pending) { clearTimeout(p.timer); p.pending.classList.remove('pressing'); apply(p.pending); p.pending = null; }
-    p.last = btn; p.moved = true; apply(btn);
+    p.last = btn; apply(btn);
   });
-  const end = () => {
+  g.addEventListener('pointerup', () => {
     if (!p) return;
-    clearTimeout(p.timer);
+    if (p.needName) { p = null; openName(); return; }
+    clearTimeout(p.timer); clearTimeout(p.pt);
     if (p.pending) { p.pending.classList.remove('pressing'); apply(p.pending); }
     p = null; afterPaint();
-  };
-  g.addEventListener('pointerup', end);
-  g.addEventListener('pointercancel', end);
+  });
+  g.addEventListener('pointercancel', () => { // 브라우저가 '밀기'를 시작하면 여기로 와요
+    if (!p) return;
+    if (p.tap || p.needName) { drop(); return; }
+    clearTimeout(p.timer); if (p.pending) { p.pending.classList.remove('pressing'); apply(p.pending); }
+    p = null; afterPaint();
+  });
   g.addEventListener('contextmenu', (ev) => ev.preventDefault());
   g.addEventListener('click', (ev) => { const c = ev.target.closest('.cell'); if (!c) return;
     if (whoMode()) { S.sel = { d: c.dataset.d, s: +c.dataset.s, e: +c.dataset.e }; renderLock(); }
@@ -818,6 +839,18 @@ function bindGrid() {
     const full = cover(S.mine[btn.dataset.d] || [], +btn.dataset.s, +btn.dataset.e).kind === 'full';
     p = { mode: full ? 'sub' : 'add' }; apply(btn); p = null; afterPaint();
   });
+}
+function renderDragBtn() {
+  const b = $('#dragBtn'), g = $('#grid'), tip = $('#tipText'); if (!b || !g) return;
+  const on = !!S.dragPaint && !S.locked && !whoMode();
+  b.hidden = !coarse() || S.locked || whoMode();
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  g.classList.toggle('drag', on);
+  const box = g.closest('.grid-scroll'); if (box) box.classList.toggle('drag', on);
+  if (tip) tip.innerHTML = !coarse()
+    ? `누른 채 끌면 여러 칸을 한 번에${S.m.fine && S.flags.fine ? ` · 칸을 <b>길게 누르면 ${S.m.step || 5}분 단위</b>` : ''} · 누가 되는지는 <b>"누가 되나 보기"</b> 탭이나 날짜를 눌러요`
+    : on ? `<b>끌어 칠하기 켜짐</b> · 칸 위를 쓸면 여러 칸이 칠해져요 · 표를 옮기려면 <b>시간 줄</b>을 밀거나 끄기를 눌러요`
+      : `<b>톡</b> 누르면 한 칸 · 표는 <b>어디를 밀어도</b> 움직여요 · 여러 칸은 <b>"끌어 칠하기"</b>를 켜고 쓸어요${S.m.fine && S.flags.fine ? ` · 길게 누르면 ${S.m.step || 5}분 단위` : ''}`;
 }
 function afterPaint() { renderTops(); renderPeopleMini(); renderLock(); scheduleSave(); }
 
@@ -1324,6 +1357,7 @@ document.addEventListener('click', async (e) => {
     case 'installNow': if (S.installEvt) { S.installEvt.prompt(); S.installEvt = null; closeSheet(); } break;
     case 'timeMachine': openTimeMachine(); break;
     case 'dayWho': openDay(v); break;
+    case 'dragPaint': S.dragPaint = !S.dragPaint; renderDragBtn(); toast(S.dragPaint ? '끌어 칠하기 켜짐 · 칸 위를 쓸어 보세요' : '끌어 칠하기 꺼짐 · 표를 자유롭게 밀 수 있어요'); break;
     case 'unlock': S.locked = false; renderLock(); toast('이제 고칠 수 있어요. 다 하면 "다 했어요"를 눌러 주세요'); break;
     case 'lock': clearTimeout(S.saveTimer); await saveMine(); S.locked = true; renderLock(); toast('고정했어요. 실수로 눌러도 바뀌지 않아요'); break;
     case 'tmRestore': tmRestore(+v); break;
