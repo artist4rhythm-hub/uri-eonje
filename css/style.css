@@ -1,4 +1,5 @@
-/* 우리 언제 만날까? — 화면 꾸밈 v1.7
+/* 우리 언제 만날까? — 화면 꾸밈 v1.8
+   v1.8 (2026-12-02): 손가락 — 한 손가락 칠하기·두 손가락 옮기기, 처음 안내 카드
    v1.7 (2026-12-02): 손가락 입력 — 칸은 밀기 허용(톡=칠하기), 끌어 칠하기 켜면 칸만 잠금, 표 안 스크롤이 바깥으로 안 번지게
    v1.7 (2026-12-02): 화면 크기별 배치 — 패드 세로(600~), 패드 가로·컴퓨터(900~), 큰 모니터(1400~), 폰 가로(낮은 화면)
    v1.6 (2026-12-02): 사람별 색 점·이름표, 카톡 안 브라우저 안내
@@ -499,10 +500,12 @@ body:has(.app.home-bg) { background: var(--card); }
 }
 @media (min-width: 600px) and (max-width: 899px) { .blob.b1 { display: none; } }
 
-/* 손가락 입력 (v1.7) */
-.g.drag .cell { touch-action: none; }
-.grid-scroll.drag { outline: 2.5px solid var(--primary); outline-offset: 2px; }
-.drag-btn { height: var(--btn-s); border: 1.5px solid var(--primary); background: var(--card); color: var(--primary); }
-.drag-btn.on { background: var(--primary); color: var(--primary-ink); }
-.drag-btn .ms { font-size: 18px; }
-@media (pointer: coarse) { .g .tl, .g .corner { touch-action: pan-x pan-y; } }
+/* 손가락 입력 (v1.8): 칠하는 동안 표 안은 브라우저 밀기를 끄고, 두 손가락 옮기기를 앱이 직접 처리 */
+.grid-scroll.touchpaint, .grid-scroll.touchpaint * { touch-action: none; }
+.coach { position: relative; z-index: 5; display: flex; flex-direction: column; gap: 8px; width: calc(100% - 12px); margin: 0 4px 10px 8px; padding: 14px; border: 0; border-radius: 14px; background: var(--house); color: #fff; text-align: left; font-family: inherit; font-size: var(--fs-2); box-shadow: var(--shadow); animation: up .3s; }
+[data-theme="dark"] .coach { background: #2A4A3F; }
+.coach-row { display: flex; align-items: center; gap: 10px; }
+.coach-row .ms { font-size: 26px; color: var(--gold-bright); }
+.coach-ok { align-self: flex-end; padding: 6px 14px; border-radius: 999px; background: var(--gold-bright); color: #1E1606; font-weight: 700; }
+@media (max-width: 380px) { .finger-hint { display: none; } }
+.finger-hint .ms { font-size: 15px; vertical-align: -3px; margin: 0 1px 0 4px; color: var(--primary); }

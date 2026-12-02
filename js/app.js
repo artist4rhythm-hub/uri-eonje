@@ -1,4 +1,7 @@
-// 우리 언제 만날까? — 화면과 동작 v1.7
+// 우리 언제 만날까? — 화면과 동작 v1.8
+// v1.8 (2026-12-02): 손가락 동작을 명확하게 — 표 안에서 한 손가락 = 칠하기(쓸면 여러 칸), 두 손가락 = 표 옮기기.
+//                    칠하다가 두 번째 손가락이 닿으면 방금 칠한 칸은 되돌리고 옮기기로 바뀌어요. 처음 한 번 안내 카드.
+//                    (고정 중·'누가 되나 보기'에서는 칠하지 않으니 한 손가락으로 옮겨요)
 // v1.7 (2026-12-02): 화면 크기별 배치 정리(패드·컴퓨터에서 폭을 다 쓰게, 폰 가로 화면 대응),
 //                    폰·패드 손가락 입력 정리: 어디를 밀어도 표가 움직이고, 톡 누르면 한 칸 칠하기,
 //                    '끌어 칠하기'를 켜면 쓸어서 여러 칸, 표 안에서 밀 때 바깥 화면이 같이 밀리지 않게
@@ -599,7 +602,6 @@ function renderMeeting(soft) {
             <button class="hint" data-act="name" style="border:0;background:none;padding:0;display:inline-flex;align-items:center;gap:2px;color:var(--primary);font-weight:600">${ms('person')}<span id="myName">${S.name ? esc(S.name) : '이름 적기'}</span></button>
           </div>
           <div class="seg" role="group" aria-label="칸 크기" id="unitSeg"></div>
-          <button class="chip-btn drag-btn" id="dragBtn" data-act="dragPaint" aria-pressed="false" hidden>${ms('swipe')}끌어 칠하기</button>
           <button class="icon-btn" id="ovBtn" data-act="overlay" aria-label="다른 사람 겹쳐 보기" style="width:var(--btn-s);height:var(--btn-s)">${ms('group')}</button>
         </div>
         <div id="lockBar"></div>
@@ -698,7 +700,7 @@ function renderLock() {
   }
   el.innerHTML = S.locked
     ? `<div class="lockbar locked">${ms('lock', 'fill')}<span class="grow">내 시간 고정됨</span><button class="btn small primary" data-act="unlock">${ms('edit')}고치기</button></div>`
-    : S.name ? `<div class="lockbar">${ms('edit')}<span class="grow">칠하는 중 · 자동 저장돼요</span><button class="btn small dark" data-act="lock" ${hasMine() ? '' : 'disabled'}>${ms('lock')}다 했어요 (고정)</button></div>` : '';
+    : S.name ? `<div class="lockbar">${ms('edit')}<span class="grow">칠하는 중 · 자동 저장돼요${coarse() ? `<span class="hint finger-hint"> · ${ms('touch_app')}칠하기 ${ms('pan_tool')}옮기기</span>` : ''}</span><button class="btn small dark" data-act="lock" ${hasMine() ? '' : 'disabled'}>${ms('lock')}다 했어요 (고정)</button></div>` : '';
 }
 // ── 격자 그리기 ──
 function unitNow() { return S.view.unit || S.m.unit || 30; }
@@ -781,76 +783,114 @@ document.addEventListener('pointerup', () => { if (S.swallowUntil === Infinity) 
 document.addEventListener('click', (e) => { if (S.swallowUntil && Date.now() < S.swallowUntil) { e.stopPropagation(); e.preventDefault(); S.swallowUntil = 0; } }, true);
 function bindGrid() {
   const g = $('#grid'); if (!g) return;
-  // 마우스: 누른 채 끌면 바로 여러 칸 칠하기
-  // 손가락·펜: 기본은 '밀면 표가 움직이고, 톡 누르면 한 칸' / '끌어 칠하기'를 켜면 쓸어서 여러 칸
-  let p = null;
+  const box = g.closest('.grid-scroll');
+  // 마우스: 누른 채 끌면 여러 칸 칠하기
+  // 손가락·펜(표 안): 한 손가락 = 칠하기, 두 손가락 = 표 옮기기
+  let p = null;          // 칠하기 중
+  let pan = null;        // 두 손가락 옮기기 중
+  const fingers = new Map();
+  const editing = () => !S.locked && !whoMode();
   const cellAt = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.closest ? el.closest('#grid .cell') : null; };
   const apply = (btn) => {
     const d = btn.dataset.d, s = +btn.dataset.s, e = +btn.dataset.e;
     S.mine[d] = p.mode === 'add' ? addRange(S.mine[d] || [], s, e) : subRange(S.mine[d] || [], s, e);
-    refreshCell(btn);
+    p.touched = true; refreshCell(btn);
   };
-  const drop = () => { if (!p) return; clearTimeout(p.timer); clearTimeout(p.pt); if (p.pending) p.pending.classList.remove('pressing'); p = null; };
-  g.addEventListener('pointerdown', (ev) => {
-    const btn = ev.target.closest('.cell'); if (!btn || ev.button > 0) return;
-    if (S.locked || whoMode()) return; // 고정 중·보기 탭에서는 칠하지 않고, 표를 자유롭게 밀 수 있어요
+  const center = () => { let x = 0, y = 0; fingers.forEach((f) => { x += f.x; y += f.y; }); return { x: x / fingers.size, y: y / fingers.size }; };
+  const stopPaint = (undo) => {
+    if (!p) return;
+    clearTimeout(p.timer); if (p.pending) p.pending.classList.remove('pressing');
+    if (undo && p.touched) { S.mine = p.snap; renderGrid(); }
+    p = null;
+  };
+  const finishPaint = () => {
+    if (!p) return;
+    clearTimeout(p.timer);
+    if (p.pending) { p.pending.classList.remove('pressing'); apply(p.pending); }
+    const changed = p.touched; p = null; if (changed) afterPaint();
+  };
+  box.addEventListener('pointerdown', (ev) => {
+    if (ev.button > 0) return;
     const touch = ev.pointerType === 'touch' || ev.pointerType === 'pen';
-    const tap = touch && !S.dragPaint;
-    if (!S.name) { if (!tap) { ev.preventDefault(); openName(); } else p = { tap, needName: true, x: ev.clientX, y: ev.clientY }; return; }
-    if (!tap) ev.preventDefault();
+    if (touch) {
+      if (!editing()) return; // 칠하지 않는 상태: 브라우저가 한 손가락으로 표를 옮겨요
+      fingers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      try { box.setPointerCapture(ev.pointerId); } catch (e2) {}
+      if (fingers.size >= 2) { // 두 번째 손가락 → 칠하기 취소하고 옮기기
+        stopPaint(true);
+        const c = center(); pan = { x: c.x, y: c.y };
+        return;
+      }
+    }
+    const btn = ev.target.closest('.cell'); if (!btn || !editing()) return;
+    ev.preventDefault();
+    if (!S.name) { fingers.clear(); openName(); return; }
     const d = btn.dataset.d, s = +btn.dataset.s, e = +btn.dataset.e;
     const full = cover(S.mine[d] || [], s, e).kind === 'full';
-    p = { mode: full ? 'sub' : 'add', last: btn, pending: btn, tap, x: ev.clientX, y: ev.clientY, timer: null, pt: null };
-    if (tap) p.pt = setTimeout(() => { if (p && p.pending) p.pending.classList.add('pressing'); }, 110);
-    else { btn.classList.add('pressing'); try { g.setPointerCapture(ev.pointerId); } catch (e2) {} }
+    const snap = {}; for (const [k, v] of Object.entries(S.mine)) snap[k] = v.map((x) => x.slice());
+    p = { mode: full ? 'sub' : 'add', last: btn, pending: btn, snap, touched: false, timer: null };
+    btn.classList.add('pressing');
+    if (!touch) { try { box.setPointerCapture(ev.pointerId); } catch (e2) {} }
     if (S.m.fine && S.flags.fine) p.timer = setTimeout(() => {
-      if (p && p.pending) { const pd = p.pending; drop(); if (navigator.vibrate) navigator.vibrate(15); S.swallowUntil = Infinity; openFine(pd.dataset.d, +pd.dataset.s, +pd.dataset.e); }
+      if (p && p.pending && fingers.size <= 1) { const pd = p.pending; stopPaint(false); if (navigator.vibrate) navigator.vibrate(15); S.swallowUntil = Infinity; fingers.clear(); openFine(pd.dataset.d, +pd.dataset.s, +pd.dataset.e); }
     }, 480);
   });
-  g.addEventListener('pointermove', (ev) => {
+  box.addEventListener('pointermove', (ev) => {
+    if (fingers.has(ev.pointerId)) fingers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pan) {
+      if (fingers.size < 2) return;
+      const c = center(); const dx = c.x - pan.x, dy = c.y - pan.y; pan.x = c.x; pan.y = c.y;
+      box.scrollLeft -= dx;
+      const want = box.scrollTop - dy, max = box.scrollHeight - box.clientHeight;
+      box.scrollTop = Math.max(0, Math.min(max, want));
+      const rest = want < 0 ? want : want > max ? want - max : 0; // 표 끝에 닿으면 남은 만큼 화면을 옮겨요
+      if (rest) window.scrollBy(0, rest);
+      return;
+    }
     if (!p) return;
-    if (p.tap) { if (Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > 8) drop(); return; } // 움직이면 '밀기'로 보고 칠하지 않아요
     const btn = cellAt(ev.clientX, ev.clientY);
     if (!btn || btn === p.last) return;
     if (p.pending) { clearTimeout(p.timer); p.pending.classList.remove('pressing'); apply(p.pending); p.pending = null; }
     p.last = btn; apply(btn);
   });
-  g.addEventListener('pointerup', () => {
+  const up = (ev, cancelled) => {
+    const wasFinger = fingers.delete(ev.pointerId);
+    if (pan) { if (fingers.size === 0) pan = null; return; } // 옮기기 뒤에는 남은 손가락으로 칠하지 않아요
     if (!p) return;
-    if (p.needName) { p = null; openName(); return; }
-    clearTimeout(p.timer); clearTimeout(p.pt);
-    if (p.pending) { p.pending.classList.remove('pressing'); apply(p.pending); }
-    p = null; afterPaint();
-  });
-  g.addEventListener('pointercancel', () => { // 브라우저가 '밀기'를 시작하면 여기로 와요
-    if (!p) return;
-    if (p.tap || p.needName) { drop(); return; }
-    clearTimeout(p.timer); if (p.pending) { p.pending.classList.remove('pressing'); apply(p.pending); }
-    p = null; afterPaint();
-  });
-  g.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    if (wasFinger && fingers.size > 0) return;
+    if (cancelled && ev.pointerType !== 'mouse') { stopPaint(true); return; }
+    finishPaint();
+  };
+  box.addEventListener('pointerup', (ev) => up(ev, false));
+  box.addEventListener('pointercancel', (ev) => up(ev, true));
+  box.addEventListener('contextmenu', (ev) => ev.preventDefault());
   g.addEventListener('click', (ev) => { const c = ev.target.closest('.cell'); if (!c) return;
     if (whoMode()) { S.sel = { d: c.dataset.d, s: +c.dataset.s, e: +c.dataset.e }; renderLock(); }
     else if (S.locked) toast('고정돼 있어요. 바꾸려면 "고치기", 누가 되는지는 "누가 되나 보기" 탭이에요'); });
   g.addEventListener('keydown', (ev) => {
     const btn = ev.target.closest('.cell');
     if (!btn || (ev.key !== 'Enter' && ev.key !== ' ')) return;
-    ev.preventDefault(); if (S.locked || whoMode()) return; if (!S.name) { openName(); return; }
+    ev.preventDefault(); if (!editing()) return; if (!S.name) { openName(); return; }
     const full = cover(S.mine[btn.dataset.d] || [], +btn.dataset.s, +btn.dataset.e).kind === 'full';
-    p = { mode: full ? 'sub' : 'add' }; apply(btn); p = null; afterPaint();
+    p = { mode: full ? 'sub' : 'add', touched: false }; apply(btn); p = null; afterPaint();
   });
 }
 function renderDragBtn() {
-  const b = $('#dragBtn'), g = $('#grid'), tip = $('#tipText'); if (!b || !g) return;
-  const on = !!S.dragPaint && !S.locked && !whoMode();
-  b.hidden = !coarse() || S.locked || whoMode();
-  b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
-  g.classList.toggle('drag', on);
-  const box = g.closest('.grid-scroll'); if (box) box.classList.toggle('drag', on);
+  const g = $('#grid'), tip = $('#tipText'); if (!g) return;
+  const edit = !S.locked && !whoMode();
+  const box = g.closest('.grid-scroll'); if (box) box.classList.toggle('touchpaint', edit);
+  const fine = S.m.fine && S.flags.fine ? ` · 칸을 <b>길게 누르면 ${S.m.step || 5}분 단위</b>` : '';
   if (tip) tip.innerHTML = !coarse()
-    ? `누른 채 끌면 여러 칸을 한 번에${S.m.fine && S.flags.fine ? ` · 칸을 <b>길게 누르면 ${S.m.step || 5}분 단위</b>` : ''} · 누가 되는지는 <b>"누가 되나 보기"</b> 탭이나 날짜를 눌러요`
-    : on ? `<b>끌어 칠하기 켜짐</b> · 칸 위를 쓸면 여러 칸이 칠해져요 · 표를 옮기려면 <b>시간 줄</b>을 밀거나 끄기를 눌러요`
-      : `<b>톡</b> 누르면 한 칸 · 표는 <b>어디를 밀어도</b> 움직여요 · 여러 칸은 <b>"끌어 칠하기"</b>를 켜고 쓸어요${S.m.fine && S.flags.fine ? ` · 길게 누르면 ${S.m.step || 5}분 단위` : ''}`;
+    ? `누른 채 끌면 여러 칸을 한 번에${fine} · 누가 되는지는 <b>"누가 되나 보기"</b> 탭이나 날짜를 눌러요`
+    : edit ? `표 안에서 <b>한 손가락 = 칠하기</b>(쓸면 여러 칸) · <b>두 손가락 = 표 옮기기</b>${fine}`
+      : `한 손가락으로 표를 옮겨요 · 칸을 누르면 누가 되는지 보여요`;
+  const coach = $('#coach');
+  if (coarse() && edit && S.name && !LS.get('ue.coach2', false) && !coach && box) {
+    const c = document.createElement('button'); c.id = 'coach'; c.className = 'coach'; c.type = 'button';
+    c.innerHTML = `<span class="coach-row">${ms('touch_app', 'fill')}<span><b>한 손가락</b>으로 쓸면 칠해지고</span></span><span class="coach-row">${ms('pan_tool', 'fill')}<span><b>두 손가락</b>으로 밀면 표가 움직여요</span></span><span class="coach-ok">알겠어요</span>`;
+    c.addEventListener('click', () => { LS.set('ue.coach2', true); c.remove(); });
+    box.parentElement.insertBefore(c, box);
+  }
 }
 function afterPaint() { renderTops(); renderPeopleMini(); renderLock(); scheduleSave(); }
 
@@ -1357,7 +1397,6 @@ document.addEventListener('click', async (e) => {
     case 'installNow': if (S.installEvt) { S.installEvt.prompt(); S.installEvt = null; closeSheet(); } break;
     case 'timeMachine': openTimeMachine(); break;
     case 'dayWho': openDay(v); break;
-    case 'dragPaint': S.dragPaint = !S.dragPaint; renderDragBtn(); toast(S.dragPaint ? '끌어 칠하기 켜짐 · 칸 위를 쓸어 보세요' : '끌어 칠하기 꺼짐 · 표를 자유롭게 밀 수 있어요'); break;
     case 'unlock': S.locked = false; renderLock(); toast('이제 고칠 수 있어요. 다 하면 "다 했어요"를 눌러 주세요'); break;
     case 'lock': clearTimeout(S.saveTimer); await saveMine(); S.locked = true; renderLock(); toast('고정했어요. 실수로 눌러도 바뀌지 않아요'); break;
     case 'tmRestore': tmRestore(+v); break;
