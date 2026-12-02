@@ -1,4 +1,5 @@
-/* 우리 언제 만날까? — 화면 꾸밈 v1.10
+/* 우리 언제 만날까? — 화면 꾸밈 v1.11
+   v1.11 (2026-12-02): 왼쪽 시간 줄이 끝까지 따라오게, 모임 화면 확대 막기·옆으로 넘침 방지, 좁은 화면 단추 줄 정리
    v1.10 (2026-12-02): 관리자 사용량 현황 그래프
    v1.9 (2026-12-02): 모임 화면이 기기 화면을 꽉 채움(표만 움직임·머리 줄 늘 보임), 상황 띠, 안내 서랍, 표 크게 보기, 모임 분위기(테마) 11가지
    v1.8 (2026-12-02): 손가락 — 한 손가락 칠하기·두 손가락 옮기기, 처음 안내 카드
@@ -292,7 +293,8 @@ textarea.input { height: auto; min-height: 140px; padding: 12px 14px; line-heigh
 .paint-head .grow { flex: 1; min-width: 120px; }
 .grid-scroll { overflow: auto; overscroll-behavior: contain; max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); min-height: 220px; border-radius: 10px; -webkit-overflow-scrolling: touch; }
 @media (min-width: 900px) { .grid-scroll { max-height: calc(100vh - 250px); } }
-.g { display: grid; gap: 4px; min-width: 100%; }
+/* v1.11: 표 너비를 내용만큼(max-content) 잡아야 옆으로 끝까지 밀어도 왼쪽 시간 줄이 따라와요 */
+.g { display: grid; gap: 4px; width: max-content; min-width: 100%; }
 .g .corner, .g .tl { position: sticky; left: 0; z-index: 2; background: var(--card); }
 .g .dh { position: sticky; top: 0; z-index: 3; background: var(--card); padding-top: 2px; box-shadow: 0 5px 0 var(--card); }
 .g .corner { top: 0; z-index: 4; box-shadow: 0 5px 0 var(--card); }
@@ -659,3 +661,19 @@ html[data-skin="holy"] .top-card.best, html[data-skin="holy"] .strip-btn.best, h
 .hb b { text-align: right; }
 .u-link { display: flex; align-items: center; gap: 12px; padding: 16px; text-decoration: none; color: var(--ink); }
 .u-link > .ms:first-child { color: var(--primary); font-size: 26px; }
+
+/* ══ v1.11: 화면이 옆으로 벗어나지 않게 ══ */
+html:has(body.shell) { overflow: hidden; overscroll-behavior: none; }
+body.shell { width: 100%; max-width: 100vw; overflow-x: hidden; touch-action: pan-x pan-y; }
+body.shell .app, body.shell .sheet-wrap, body.shell .sheet, body.shell .dock { touch-action: pan-x pan-y; }
+.sheet { max-width: min(560px, 100vw); overflow-x: hidden; }
+.sheet-side, .sheet-side .tops, .sheet-side .top-card { min-width: 0; max-width: 100%; }
+body.shell .paint, body.shell .main, body.shell .meet-grid { min-width: 0; max-width: 100%; }
+.paint-head { min-width: 0; }
+.paint-head .seg { flex: none; }
+.lockbar { min-width: 0; flex-wrap: wrap; }
+.lockbar .grow { min-width: 0; }
+/* 아주 좁은 화면 · 큰 글자: 단추 줄이 넘치면 이름을 윗줄로 */
+@media (max-width: 359px) { .paint-head { flex-wrap: wrap; } .name-btn { flex-basis: 100%; } }
+html[data-size="l"] .paint-head, html[data-size="xl"] .paint-head { flex-wrap: wrap; }
+@media (max-width: 599px) { html[data-size="l"] .name-btn, html[data-size="xl"] .name-btn { flex-basis: 100%; } }

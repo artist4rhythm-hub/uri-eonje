@@ -1,4 +1,8 @@
-// 우리 언제 만날까? — 화면과 동작 v1.9
+// 우리 언제 만날까? — 화면과 동작 v1.11
+// v1.11 (2026-12-02): 표를 옆으로 끝까지 밀어도 왼쪽 시간 줄이 늘 따라와요(전에는 한 화면 넘게 밀면 사라졌어요).
+//                     같은 이름 기록이 여러 개일 때 '빈 기록'이 '칠한 기록'을 가리던 문제 고침(칠한 기록이 우선).
+//                     이름표를 눌러 한 사람만 볼 때: 칠한 칸 수를 알려 주고 그 사람의 첫 칸으로 표를 옮겨요.
+//                     모임 화면에서 두 손가락 확대(화면이 커져 밖으로 벗어나던 것)를 막았어요.
 // v1.9 (2026-12-02): 모임 화면이 기기 화면을 꽉 채워요 — 표만 움직이고 날짜 줄·시간 줄은 늘 보여요(화면 전체는 안 밀림),
 //                    칸 높이도 화면에 맞춰 늘어나요. 폰·패드 세로는 '지금 상황' 한 줄 띠(누르면 서랍),
 //                    안내·색 읽는 법·보기 설정은 ⓘ 단추 서랍으로, '표 크게 보기'(폰 가로는 자동).
@@ -589,12 +593,21 @@ function others() {
     if (p.id === S.store.uid) continue;
     if (S.name && p.name === S.name) continue;
     const cur = map.get(p.name);
-    if (!cur || (p.updatedAt || 0) > (cur.updatedAt || 0)) map.set(p.name, p);
+    if (!cur || newerRecord(p, cur)) map.set(p.name, p);
   }
   return [...map.values()];
 }
+// 칠한 칸이 하나라도 있는 기록인지
+const painted = (p) => Object.values((p && p.avail) || {}).some((f) => f && f.length);
+// 같은 이름 기록 둘 중 어느 것을 쓸지: 칠한 기록이 빈 기록보다 먼저, 둘 다 같으면 더 최근 것
+// (다른 기기에서 이름만 적고 나간 빈 기록이, 먼저 칠해 둔 기록을 가리지 않게)
+function newerRecord(a, b) {
+  const pa = painted(a), pb = painted(b);
+  if (pa !== pb) return pa;
+  return (a.updatedAt || 0) > (b.updatedAt || 0);
+}
 function twinOf(name) {
-  return S.people.filter((p) => p.id !== S.store.uid && p.name === name).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0] || null;
+  return S.people.filter((p) => p.id !== S.store.uid && p.name === name).sort((a, b) => (newerRecord(a, b) ? -1 : 1))[0] || null;
 }
 // 계산용 참여자 목록 (나는 아직 저장 안 된 칠하기까지 반영)
 function everyone() {
@@ -736,6 +749,10 @@ function applyFocus() {
   fitRows();
 }
 window.addEventListener('resize', () => { if (S.page === 'meet') applyFocus(); });
+// 모임 화면에서는 두 손가락 확대를 막아요 (표를 두 손가락으로 옮기다 화면이 커져 밖으로 벗어나는 일 방지).
+// 글자를 키우려면 설정의 '큰 글자 보기'를 쓰면 돼요.
+['gesturestart', 'gesturechange'].forEach((t) => document.addEventListener(t, (e) => { if (document.body.classList.contains('shell')) e.preventDefault(); }, { passive: false }));
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 && document.body.classList.contains('shell') && e.cancelable) e.preventDefault(); }, { passive: false });
 // 칸 높이를 화면에 맞추기: 줄 수가 적으면 남는 높이만큼 칸을 키워요 (너무 크지는 않게)
 function fitRows() {
   const g = $('#grid'); if (!g || !S.m) return;
@@ -810,7 +827,7 @@ function renderLock() {
   if (whoMode()) {
     const c = S.sel;
     const pk = picked();
-    el.innerHTML = (pk ? `<div class="lockbar locked">${[...pk].map((n) => `<i class="pdot" style="--pc:${col(n)}"></i>`).join('')}<span class="grow">${[...pk].map(esc).join(', ')} 님이 칠한 칸만 보는 중</span><button class="btn small" data-act="pickClear">${ms('close')}모두 보기</button></div>` : '') + `<div class="slot-panel">${c ? `<div class="label" style="margin-bottom:8px">${ms('schedule')}${dateLabelDow(c.d)} ${hm(c.s)}~${hm(c.e)}</div><div class="stack" style="gap:8px">${slotGroups(c.d, c.s, c.e, true)}</div>` : `<div class="hint" style="display:flex;align-items:center;gap:6px">${ms('touch_app')}칸을 누르면 그 시간에 누가 되고 누가 안 되는지 여기에 보여요</div>`}</div>`;
+    el.innerHTML = (pk ? `<div class="lockbar locked">${[...pk].map((n) => `<i class="pdot" style="--pc:${col(n)}"></i>`).join('')}<span class="grow">${[...pk].map(esc).join(', ')} 님이 칠한 칸만 보는 중 · <b>${pickInfo(pk)}</b></span><button class="btn small" data-act="pickClear">${ms('close')}모두 보기</button></div>` : '') + `<div class="slot-panel">${c ? `<div class="label" style="margin-bottom:8px">${ms('schedule')}${dateLabelDow(c.d)} ${hm(c.s)}~${hm(c.e)}</div><div class="stack" style="gap:8px">${slotGroups(c.d, c.s, c.e, true)}</div>` : `<div class="hint" style="display:flex;align-items:center;gap:6px">${ms('touch_app')}칸을 누르면 그 시간에 누가 되고 누가 안 되는지 여기에 보여요</div>`}</div>`;
     g.querySelectorAll('.cell.sel').forEach((x) => x.classList.remove('sel'));
     if (c) { const b = g.querySelector(`.cell[data-d="${c.d}"][data-s="${c.s}"]`); if (b) b.classList.add('sel'); }
     return;
@@ -818,6 +835,32 @@ function renderLock() {
   el.innerHTML = S.locked
     ? `<div class="lockbar locked">${ms('lock', 'fill')}<span class="grow">내 시간 고정됨</span><button class="btn small primary" data-act="unlock">${ms('edit')}고치기</button></div>`
     : S.name ? `<div class="lockbar">${ms('edit')}<span class="grow">칠하는 중 · 자동 저장돼요</span><button class="btn small dark" data-act="lock" ${hasMine() ? '' : 'disabled'}>${ms('lock')}다 했어요 (고정)</button></div>` : '';
+}
+// 고른 사람(들)이 칠한 시간이 얼마나 되는지 한마디로
+function pickInfo(pk) {
+  const ev = everyone().filter((p) => pk.has(p.name));
+  let min = 0, days = 0;
+  for (const d of S.m.dates) { let dm = 0; ev.forEach((p) => p.pairsOf(d).forEach(([a, b]) => { dm += Math.max(0, Math.min(b, S.m.end) - Math.max(a, S.m.start)); })); if (dm) days++; min += dm; }
+  if (!min) return '아직 칠한 칸이 없어요 (이름만 적었어요)';
+  const h = Math.floor(min / 60), mm = min % 60;
+  return `${days}일 · ${h ? h + '시간' : ''}${mm ? ' ' + mm + '분' : ''}`;
+}
+// 고른 사람의 첫 칠한 칸이 보이게 표 옮기기
+function scrollToPick() {
+  const pk = picked(), g = $('#grid'); if (!pk || !g) return;
+  const box = g.closest('.grid-scroll'), ev = everyone().filter((p) => pk.has(p.name));
+  let best = null;
+  for (const d of S.m.dates) for (const p of ev) for (const [a] of p.pairsOf(d)) { if (!best || a < best.s) best = { d, s: a }; }
+  if (!best) return;
+  // 가장 이른 시각의 줄, 그 사람이 칠한 첫 날짜의 칸
+  let first = null;
+  for (const d of S.m.dates) { if (ev.some((p) => p.pairsOf(d).length)) { first = d; break; } }
+  const unit = unitNow(), s0 = Math.max(S.m.start, Math.floor(best.s / unit) * unit);
+  const cell = g.querySelector(`.cell[data-d="${first}"][data-s="${s0}"]`) || g.querySelector(`.cell[data-s="${s0}"]`); if (!cell || !box) return;
+  const dh = g.querySelector('.dh'), tl = g.querySelector('.tl');
+  const top = cell.offsetTop - (dh ? dh.offsetHeight : 40) - 8, left = cell.offsetLeft - (tl ? tl.offsetWidth : 44) - 8;
+  if (cell.offsetTop < box.scrollTop + 40 || cell.offsetTop + cell.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = Math.max(0, top);
+  if (cell.offsetLeft < box.scrollLeft + 44 || cell.offsetLeft + cell.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = Math.max(0, left);
 }
 // ── 격자 그리기 ──
 function unitNow() { return S.view.unit || S.m.unit || 30; }
@@ -1497,7 +1540,7 @@ document.addEventListener('click', async (e) => {
     case 'sameYes': saveName('same'); break;
     case 'sameNo': { const n = S._pendingName || ''; openName(); const inp = $('#nameIn'); if (inp) { inp.value = n + '2'; inp.select(); } toast('구분되게 다른 이름으로 적어 주세요 (예: ' + n + '2)'); break; }
     case 'mode': S.view.mode = v; if (v !== 'who') { S.sel = null; S.pick = new Set(); renderPeopleMini(); } renderGrid(); break;
-    case 'pick': S.pick.has(v) ? S.pick.delete(v) : S.pick.add(v); S.view.mode = 'who'; renderPeopleMini(); renderGrid(); break;
+    case 'pick': { const add = !S.pick.has(v); add ? S.pick.add(v) : S.pick.delete(v); S.view.mode = 'who'; renderPeopleMini(); renderGrid(); if (add) requestAnimationFrame(scrollToPick); break; }
     case 'pickClear': S.pick = new Set(); renderPeopleMini(); renderGrid(); break;
     case 'top': openTop(+v); break;
     case 'people': openPeople(); break;
