@@ -1,3 +1,4 @@
+/* v1.12 (2026-12-03): 관제탑 접속 통계를 ⚙ 설정 서랍(앱 설치 아래)으로 옮김(관제탑 주인에게만), 떠 있는 단추 숨김(data-menu) */
 // 우리 언제 만날까? — 화면과 동작 v1.11
 // v1.11 (2026-12-02): 표를 옆으로 끝까지 밀어도 왼쪽 시간 줄이 늘 따라와요(전에는 한 화면 넘게 밀면 사라졌어요).
 //                     같은 이름 기록이 여러 개일 때 '빈 기록'이 '칠한 기록'을 가리던 문제 고침(칠한 기록이 우선).
@@ -1467,6 +1468,7 @@ function openSettings() {
     </div>` : ''}
     <div class="set-group">
       <button class="btn" data-act="install" style="justify-content:flex-start">${ms('install_mobile')}홈 화면에 앱으로 설치</button>
+      <button class="btn" type="button" data-hc-menu style="justify-content:flex-start">${ms('bar_chart')}접속 통계 (관제탑)</button>
       <div class="maker"><img src="img/icon-192.png" alt=""><div class="grow"><div style="font-weight:700">우리 언제 만날까?</div><div class="hint">무료로 마음껏 쓰세요 · artist4rhythm</div></div></div>
       ${S.flags.shareApp ? '' : '<!--'}<button class="btn primary" data-act="shareApp">${ms('favorite', 'fill')}이 앱을 지인에게 알리기</button>${S.flags.shareApp ? '' : '-->'}
       <p class="hint" style="margin:0;text-align:center">${APP_VERSION}${S.store && S.store.mode === 'local' ? ' · 체험 모드 (이 기기 안에서만 저장돼요)' : ''} · <a href="admin.html" style="color:var(--faint)">관리자</a></p>
