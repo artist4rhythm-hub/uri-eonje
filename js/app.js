@@ -1,5 +1,8 @@
 /* v1.12 (2026-12-03): 관제탑 접속 통계를 ⚙ 설정 서랍(앱 설치 아래)으로 옮김(관제탑 주인에게만), 떠 있는 단추 숨김(data-menu) */
-// 우리 언제 만날까? — 화면과 동작 v1.11
+// 우리 언제 만날까? — 화면과 동작 v1.13
+// v1.12b (2026-12-04): 모임 열 때 화면 컨셉 고르기(숲·달력이네·시그널·약속 티켓, 색만 다른 분위기는 서랍 안).
+//                     약속 티켓 — 시간이 정해지면 티켓 한 장이 나오고, 그림으로 단톡방에 보낼 수 있어요.
+//                     설정에 개인정보 안내·이용 안내 링크, 만든 사람에게만 '자동 총무(준비 중)' 한 줄 안내.
 // v1.11 (2026-12-02): 표를 옆으로 끝까지 밀어도 왼쪽 시간 줄이 늘 따라와요(전에는 한 화면 넘게 밀면 사라졌어요).
 //                     같은 이름 기록이 여러 개일 때 '빈 기록'이 '칠한 기록'을 가리던 문제 고침(칠한 기록이 우선).
 //                     이름표를 눌러 한 사람만 볼 때: 칠한 칸 수를 알려 주고 그 사람의 첫 칸으로 표를 옮겨요.
@@ -35,7 +38,7 @@
 import { createStore } from './store.js';
 import { parseKakao } from './parse.js';
 import { KAKAO_JS_KEY, APP_VERSION } from './config.js';
-import { THEMES, themeOf, swatch, applyTheme } from './themes.js';
+import { THEMES, themeOf, swatch, applyTheme, loadFont } from './themes.js';
 import {
   DOW, hm, hmKo, ymd, parseYmd, dateLabelDow, dowOf, toPairs, toFlat, norm, addRange, subRange,
   cover, fullyCovers, slots, level, findBest, icsFor
@@ -80,7 +83,8 @@ window.addEventListener('unhandledrejection', (e) => S.store && S.store.logError
 })();
 
 function applyPrefs() {
-  const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  // 시그널처럼 늘 어두운 컨셉은 기기 설정과 상관없이 어둡게
+  const dark = !!themeOf(skinNow()).fixedDark || prefs.theme === 'dark' || (prefs.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.size = prefs.size || 'm';
   const tv = applyTheme(skinNow(), dark);
@@ -94,7 +98,19 @@ function skinNow() {
   return 'forest';
 }
 function themePicker(cur) {
-  return `<div class="theme-grid" role="group" aria-label="분위기 고르기">${THEMES.map((t) => { const sw = swatch(t); return `<button class="theme-tile ${cur === t.id ? 'on' : ''}" data-act="theme" data-v="${t.id}" aria-pressed="${cur === t.id}"><span class="tw" style="background:${sw[3]}"><i style="background:${sw[0]}"></i><i style="background:${sw[1]}"></i><i style="background:${sw[2]}"></i></span><b>${t.name}</b><small>${t.mood}</small></button>`; }).join('')}</div>`;
+  const tile = (t) => { const sw = swatch(t); return `<button class="theme-tile ${cur === t.id ? 'on' : ''}" data-act="theme" data-v="${t.id}" aria-pressed="${cur === t.id}"><span class="tw" style="background:${sw[3]}"><i style="background:${sw[0]}"></i><i style="background:${sw[1]}"></i><i style="background:${sw[2]}"></i></span><b>${t.name}</b><small>${t.mood}</small></button>`; };
+  // 컨셉 카드: 작은 화면 그림(짙은 판 + 겹침 칸)과 그 컨셉의 글꼴로 쓴 이름
+  const big = (t) => { const sw = swatch(t); loadFont(t.font);
+    const rad = t.round ? 6 : t.sharp ? 0 : 3, fam = t.font ? `'${t.font}',var(--font)` : 'var(--font)';
+    const cells = [3, 0, 1, 2, 3, 1, 0, 2, 3].map((k) => `<i style="background:${k === 3 ? sw[1] : k === 2 ? sw[2] : k === 1 ? sw[2] + '66' : 'transparent'};border-radius:${rad}px;${k === 0 ? `box-shadow:inset 0 0 0 1px ${sw[0]}33` : ''}"></i>`).join('');
+    return `<button class="concept-tile ${cur === t.id ? 'on' : ''}" data-act="theme" data-v="${t.id}" aria-pressed="${cur === t.id}">
+      <span class="cv" style="background:${sw[3]};border-radius:${t.round ? 14 : t.sharp ? 0 : 10}px;${t.sharp ? `box-shadow:inset 0 0 0 1.5px ${t.fixedDark ? '#FFFFFF' : sw[0]}` : ''}"><span class="cb" style="background:${t.fixedDark ? sw[1] : sw[0]};border-radius:${t.round ? 999 : 0}px"></span><span class="cg">${cells}</span></span>
+      <b style="font-family:${fam}">${t.name}</b><small>${t.mood}</small></button>`; };
+  const concepts = [THEMES[0], ...THEMES.filter((t) => t.concept)], rest = THEMES.filter((t) => !t.concept && t.id !== 'forest');
+  const inRest = rest.some((t) => t.id === cur);
+  return `<div class="concept-grid" role="group" aria-label="화면 컨셉 고르기">${concepts.map(big).join('')}</div>
+    <details class="drawer" style="margin-top:10px" ${inRest ? 'open' : ''}><summary>${ms('palette')}<span class="grow">색만 다른 분위기 더 보기</span><span class="hint">${rest.length}가지</span>${ms('expand_more', 'chev')}</summary>
+      <div class="theme-grid" style="padding:0 10px 10px">${rest.map(tile).join('')}</div></details>`;
 }
 function savePrefs() { LS.set('ue.prefs', prefs); applyPrefs(); }
 
@@ -281,7 +297,7 @@ function renderStep1() {
       <input id="fDesc" class="input" maxlength="60" placeholder="예: 다음 달 활동 계획 세우기" value="${esc(d.desc)}">
     </div>
     <div class="step-card" style="grid-column:1/-1">
-      <div class="step-label">${ms('palette')}모임 분위기 <span class="opt">(선택 · 나중에 바꿀 수 있어요)</span></div>
+      <div class="step-label">${ms('palette')}화면 컨셉 고르기 <span class="opt">(선택 · 나중에 바꿀 수 있어요)</span></div>
       <div id="themes">${themePicker(d.theme || 'forest')}</div>
       <p class="hint" style="margin:10px 0 0">고르면 바로 이 화면에 입혀 보여요. 링크를 받은 사람들에게도 같은 분위기로 열려요.</p>
     </div>`;
@@ -686,10 +702,94 @@ function renderBanner() {
   el.innerHTML = `<div class="banner one">
     <img src="img/dalryeok.svg" alt="" width="34" height="34">
     <div class="grow"><span class="bk">시간이 정해졌어요!</span> <b>${dateLabelDow(c.date)} ${hm(c.s)}~${hm(c.e)}</b></div>
-    <button class="btn gold" data-act="ics" aria-label="내 캘린더에 넣기">${ms('calendar_add_on')}<span class="bl">캘린더</span></button>
-    <button class="btn on-dark" data-act="share" data-v="confirm" aria-label="단톡방에 알리기">${ms('forum')}<span class="bl">알리기</span></button>
+    <button class="btn gold" data-act="ticket" aria-label="약속 티켓 보기">${ms('confirmation_number')}<span class="bl">티켓</span></button>
+    <button class="btn on-dark" data-act="ics" aria-label="내 캘린더에 넣기">${ms('calendar_add_on')}<span class="bl">캘린더</span></button>
     ${isOwner() ? `<button class="btn on-dark" data-act="unconfirm" aria-label="확정 풀기">${ms('undo')}<span class="bl">풀기</span></button>` : ''}
   </div>`;
+  // 처음 확정을 본 기기에는 티켓을 한 번 보여 줘요 (다시 보려면 '티켓' 단추)
+  const key = `ue.tk.${S.m.id}`, sig = `${c.date}.${c.s}.${c.e}`;
+  if (LS.get(key) !== sig && $('#sheetWrap').hidden) { LS.set(key, sig); setTimeout(() => { if (S.page === 'meet' && S.m && S.m.confirmed && $('#sheetWrap').hidden) openTicket(); }, 500); }
+}
+// ── 약속 티켓 ──
+function ticketInfo() {
+  const m = S.m, c = m.confirmed, ev = everyone();
+  const can = ev.filter((p) => cover(p.pairsOf(c.date), c.s, c.e).kind === 'full');
+  const [y, mo, d] = c.date.split('-').map(Number), dow = '일월화수목금토'[new Date(y, mo - 1, d).getDay()];
+  const no = String(parseInt(m.id.replace(/[^0-9a-z]/g, '').slice(0, 5), 36) % 10000).padStart(4, '0');
+  return { m, c, ev, can, dateBig: `${mo}월 ${d}일`, dow: dow + '요일', time: `${hmKo(c.s)}`, until: `${hmKo(c.e)}까지`, no };
+}
+function openTicket() {
+  if (!S.m || !S.m.confirmed) return;
+  const t = ticketInfo();
+  openSheet(`${sheetHead('약속 티켓', '시간이 정해졌어요')}
+    <div class="ticket" id="ticket">
+      <div class="tk-main">
+        <div class="tk-top"><span>약속 티켓</span><span>제 ${t.no} 호</span></div>
+        <div class="tk-title">${esc(t.m.title)}</div>
+        <div class="tk-two">
+          <div><small>날짜</small><b>${t.dateBig}</b><span>${t.dow}</span></div>
+          <div><small>시간</small><b>${t.time}</b><span>${t.until}</span></div>
+        </div>
+        <div class="tk-who">${t.can.slice(0, 8).map((p) => `<i class="pdot" style="--pc:${col(p.name)}"></i>`).join('')}<span>${t.ev.length}명 가운데 ${t.can.length}명 참석</span></div>
+      </div>
+      <div class="tk-stub"><span class="tk-seal">확정</span><span class="tk-app">우리<br>언제<br>만날까?</span></div>
+    </div>
+    <div class="stack" style="margin-top:16px">
+      <button class="btn big primary" data-act="ticketShare">${ms('image')}티켓 그림으로 보내기</button>
+      <div class="row"><button class="btn grow" data-act="ics">${ms('calendar_add_on')}캘린더에 넣기</button><button class="btn grow" data-act="share" data-v="confirm">${ms('forum')}글로 알리기</button></div>
+    </div>`);
+}
+// 티켓을 그림(PNG)으로: 지금 컨셉의 색·글꼴 그대로 그려요
+async function ticketImage() {
+  const t = ticketInfo(), cs = getComputedStyle(document.documentElement), v = (k) => cs.getPropertyValue(k).trim();
+  const skin = themeOf(skinNow()), fam = (skin.font ? `"${skin.font}", ` : '') + '"IBM Plex Sans KR", sans-serif', base = '"IBM Plex Sans KR", sans-serif';
+  try { await Promise.all([document.fonts.load(`700 60px ${fam}`), document.fonts.load(`600 30px ${base}`)]); } catch (e) {}
+  const W = 1080, H = 1080, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d'), ink = v('--ink'), muted = v('--muted'), card = v('--card'), pri = v('--primary');
+  const rad = skin.round ? 56 : skin.sharp ? 0 : 28;
+  const rr = (X, Y, w, h, r) => { x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h); };
+  x.fillStyle = v('--bg'); x.fillRect(0, 0, W, H);
+  const X0 = 90, Y0 = 190, CW = 900, CH = 640, stub = 190;
+  if (skin.sharp) { x.fillStyle = ink; x.fillRect(X0 + 14, Y0 + 14, CW, CH); }
+  rr(X0, Y0, CW, CH, rad); x.fillStyle = card; x.fill(); x.lineWidth = 3; x.strokeStyle = skin.sharp ? ink : v('--line'); x.stroke();
+  // 절취선
+  x.setLineDash([14, 12]); x.beginPath(); x.moveTo(X0 + CW - stub, Y0 + 24); x.lineTo(X0 + CW - stub, Y0 + CH - 24); x.strokeStyle = ink; x.lineWidth = 3; x.stroke(); x.setLineDash([]);
+  const L = X0 + 56, MW = CW - stub - 100;
+  x.textBaseline = 'alphabetic'; x.fillStyle = muted; x.font = `600 26px ${base}`; x.fillText('약속 티켓', L, Y0 + 78);
+  x.textAlign = 'right'; x.fillText(`제 ${t.no} 호`, X0 + CW - stub - 44, Y0 + 78); x.textAlign = 'left';
+  // 제목 (길면 줄여요)
+  x.fillStyle = ink; x.font = `800 52px ${fam}`; let title = t.m.title; while (x.measureText(title).width > MW && title.length > 2) title = title.slice(0, -2) + '…';
+  x.fillText(title, L, Y0 + 160);
+  x.fillStyle = ink; x.fillRect(L, Y0 + 192, MW, 2);
+  const colW = MW / 2;
+  [[0, '날짜', t.dateBig, t.dow], [1, '시간', t.time, t.until]].forEach(([i, k, big, small]) => {
+    const cx = L + i * colW;
+    x.fillStyle = muted; x.font = `500 26px ${base}`; x.fillText(k, cx, Y0 + 256);
+    x.fillStyle = i ? ink : pri; x.font = `800 ${big.length > 7 ? 54 : 64}px ${fam}`; x.fillText(big, cx, Y0 + 336);
+    x.fillStyle = ink; x.font = `500 32px ${base}`; x.fillText(small, cx, Y0 + 390);
+  });
+  // 오는 사람 점
+  let dx = L + 22; const dy = Y0 + 500;
+  t.can.slice(0, 8).forEach((p) => { x.beginPath(); x.arc(dx, dy, 22, 0, Math.PI * 2); x.fillStyle = col(p.name); x.fill(); x.lineWidth = 5; x.strokeStyle = card; x.stroke(); dx += 36; });
+  x.fillStyle = ink; x.font = `600 32px ${base}`; x.fillText(`${t.ev.length}명 가운데 ${t.can.length}명 참석`, dx + 12, dy + 11);
+  // 도장
+  const sx = X0 + CW - stub / 2, sy = Y0 + 230;
+  x.save(); x.translate(sx, sy); x.rotate(-0.2); x.beginPath(); x.arc(0, 0, 62, 0, Math.PI * 2); x.lineWidth = 6; x.strokeStyle = pri; x.stroke();
+  x.fillStyle = pri; x.font = `800 40px ${fam}`; x.textAlign = 'center'; x.fillText('확정', 0, 14); x.restore();
+  x.textAlign = 'center'; x.fillStyle = muted; x.font = `600 24px ${base}`; ['우리', '언제', '만날까?'].forEach((w, i) => x.fillText(w, sx, Y0 + 400 + i * 36));
+  x.fillStyle = muted; x.font = `500 28px ${base}`; x.fillText('우리 언제 만날까? · 링크 하나로 약속 잡기', W / 2, Y0 + CH + 110);
+  return new Promise((res) => cv.toBlob(res, 'image/png'));
+}
+async function shareTicket() {
+  let blob; try { blob = await ticketImage(); } catch (e) { blob = null; }
+  if (!blob) { toast('그림을 만들지 못했어요. 글로 알리기를 써 주세요'); return; }
+  const m = S.m, name = `약속티켓-${m.title.replace(/[\\/:*?"<>|\s]/g, '')}.png`, file = new File([blob], name, { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: m.title, text: shareText('confirm') + meetUrl(m.id) }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  toast('티켓 그림을 받았어요. 단톡방에 올려 주세요');
 }
 
 function topCards() {
@@ -1465,11 +1565,12 @@ function openSettings() {
       <button class="btn" data-act="timeMachine" style="justify-content:flex-start">${ms('history')}되돌리기 (타임머신)</button>
       <button class="btn" data-act="copyLink" style="justify-content:flex-start">${ms('link')}모임 링크 복사</button>
       ${isOwner() ? '<p class="hint" style="margin:0">이 기기에서 만든 모임이라 고치기와 확정을 할 수 있어요.</p>' : ''}
+      ${isOwner() ? `<div class="soon-row">${ms('autorenew')}<div class="grow"><b>자동 총무</b> <span class="soon-tag">준비 중</span><div class="hint">매주·매달 모임을 알아서 열고 챙겨 주는 기능이에요. 지금 쓰는 기능은 계속 무료예요.</div></div></div>` : ''}
     </div>` : ''}
     <div class="set-group">
       <button class="btn" data-act="install" style="justify-content:flex-start">${ms('install_mobile')}홈 화면에 앱으로 설치</button>
       <button class="btn" type="button" data-hc-menu style="justify-content:flex-start">${ms('bar_chart')}접속 통계 (관제탑)</button>
-      <div class="maker"><img src="img/icon-192.png" alt=""><div class="grow"><div style="font-weight:700">우리 언제 만날까?</div><div class="hint">무료로 마음껏 쓰세요 · artist4rhythm</div></div></div>
+      <div class="maker"><img src="img/icon-192.png" alt=""><div class="grow"><div style="font-weight:700">우리 언제 만날까?</div><div class="hint">무료로 마음껏 쓰세요 · artist4rhythm</div><div class="hint"><a href="privacy.html" target="_blank" rel="noopener">개인정보 안내</a> · <a href="terms.html" target="_blank" rel="noopener">이용 안내</a></div></div></div>
       ${S.flags.shareApp ? '' : '<!--'}<button class="btn primary" data-act="shareApp">${ms('favorite', 'fill')}이 앱을 지인에게 알리기</button>${S.flags.shareApp ? '' : '-->'}
       <p class="hint" style="margin:0;text-align:center">${APP_VERSION}${S.store && S.store.mode === 'local' ? ' · 체험 모드 (이 기기 안에서만 저장돼요)' : ''} · <a href="admin.html" style="color:var(--faint)">관리자</a></p>
     </div>`);
@@ -1481,7 +1582,7 @@ function openEditMeet() {
       <label class="field"><span class="label">모임 이름</span><input id="eTitle" class="input" maxlength="40" value="${esc(m.title)}"></label>
       <label class="field"><span class="label">한 줄 설명</span><input id="eDesc" class="input" maxlength="60" value="${esc(m.desc || '')}"></label>
       <label class="field"><span class="label">누가 오나요? <span class="hint" style="font-weight:400">쉼표로 나눠 적기</span></span><input id="eNames" class="input" value="${esc((m.expected || []).join(', '))}"></label>
-      <div class="field"><span class="label">${ms('palette')}모임 분위기</span><div id="themes">${themePicker(m.theme || 'forest')}</div></div>
+      <div class="field"><span class="label">${ms('palette')}화면 컨셉</span><div id="themes">${themePicker(m.theme || 'forest')}</div></div>
       <button class="btn big primary" data-act="saveMeet">${ms('check')}저장</button>
     </div>`);
 }
@@ -1551,6 +1652,8 @@ document.addEventListener('click', async (e) => {
     case 'confirm': confirmTop(+v); break;
     case 'unconfirm': try { await S.store.updateMeeting(S.m.id, { confirmed: null }); toast('확정을 풀었어요'); } catch (err) { toast('풀지 못했어요'); } break;
     case 'ics': downloadIcs(); break;
+    case 'ticket': openTicket(); break;
+    case 'ticketShare': shareTicket(); break;
     case 'copyLink': await copy(meetUrl(S.m.id)); toast('링크를 복사했어요'); break;
     case 'editMeet': openEditMeet(); break;
     case 'saveMeet': {

@@ -1,4 +1,5 @@
-/* 우리 언제 만날까? — 화면 꾸밈 v1.11
+/* 우리 언제 만날까? — 화면 꾸밈 v1.12
+   v1.12 (2026-12-04): 화면 컨셉 카드(달력이네·시그널·약속 티켓), 약속 티켓, 자동 총무 안내 줄
    v1.11 (2026-12-02): 왼쪽 시간 줄이 끝까지 따라오게, 모임 화면 확대 막기·옆으로 넘침 방지, 좁은 화면 단추 줄 정리
    v1.10 (2026-12-02): 관리자 사용량 현황 그래프
    v1.9 (2026-12-02): 모임 화면이 기기 화면을 꽉 채움(표만 움직임·머리 줄 늘 보임), 상황 띠, 안내 서랍, 표 크게 보기, 모임 분위기(테마) 11가지
@@ -329,8 +330,8 @@ textarea.input { height: auto; min-height: 140px; padding: 12px 14px; line-heigh
 .cell.h2 { background: var(--heat2); }
 .cell.h3 { background: var(--heat3); }
 .cell.mine-solid { background: var(--primary); }
-.cell.ring-full { box-shadow: inset 0 0 0 2.5px var(--primary); }
-.cell.ring-part { box-shadow: inset 0 0 0 2px var(--primary); outline: 1.5px dashed var(--primary); outline-offset: -5px; }
+.cell.ring-full { box-shadow: inset 0 0 0 2.5px var(--mine, var(--primary)); }
+.cell.ring-part { box-shadow: inset 0 0 0 2px var(--mine, var(--primary)); outline: 1.5px dashed var(--mine, var(--primary)); outline-offset: -5px; }
 .cell .chk { position: absolute; top: 2px; left: 3px; font-size: 14px; color: var(--primary); font-variation-settings: 'FILL' 1; }
 .cell.h3 .chk { color: var(--dot-on3); }
 .cell.mine-solid .chk { color: var(--primary-ink); }
@@ -630,10 +631,10 @@ html[data-round] .cell { border-radius: 13px; }
 html[data-round] .card, html[data-round] .step-card { border-radius: 26px; }
 html[data-round] .btn, html[data-round] .strip-btn, html[data-round] .lockbar { border-radius: 999px; }
 /* 각지게 (아방가르드) */
-html[data-sharp] *:not(.ring):not(.ring b):not(.pdot):not(.dt):not(.ld):not(.switch):not(.switch *):not(.star) { border-radius: 0 !important; }
+html[data-sharp] *:not(.ring):not(.ring b):not(.pdot):not(.dt):not(.ld):not(.switch):not(.switch *):not(.star):not(.tk-seal) { border-radius: 0 !important; }
 html[data-sharp] .card, html[data-sharp] .step-card, html[data-sharp] .top-card, html[data-sharp] .strip-btn, html[data-sharp] .people-n, html[data-sharp] .sheet { box-shadow: 0 0 0 1.5px var(--ink); }
 html[data-sharp] .cell:not(.ring-full):not(.ring-part) { box-shadow: inset 0 0 0 1px var(--line); }
-html[data-sharp] .cell.ring-full { box-shadow: inset 0 0 0 3px var(--primary); }
+html[data-sharp] .cell.ring-full { box-shadow: inset 0 0 0 3px var(--mine, var(--primary)); }
 html[data-sharp] .g { gap: 2px; }
 /* 먹과 한지 · 성소: 종이 결 느낌의 가는 테두리 */
 html[data-skin="ink"] .card, html[data-skin="holy"] .card { box-shadow: 0 0 0 1px var(--line), var(--shadow); }
@@ -677,3 +678,46 @@ body.shell .paint, body.shell .main, body.shell .meet-grid { min-width: 0; max-w
 @media (max-width: 359px) { .paint-head { flex-wrap: wrap; } .name-btn { flex-basis: 100%; } }
 html[data-size="l"] .paint-head, html[data-size="xl"] .paint-head { flex-wrap: wrap; }
 @media (max-width: 599px) { html[data-size="l"] .name-btn, html[data-size="xl"] .name-btn { flex-basis: 100%; } }
+
+/* ══ v1.12: 화면 컨셉 고르기 ══ */
+.concept-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 600px) { .concept-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.concept-tile { border: 1.5px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); padding: 10px 10px 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; transition: transform .08s; min-width: 0; }
+.concept-tile:active { transform: scale(.97); }
+.concept-tile.on { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary); }
+.concept-tile .cv { width: 100%; aspect-ratio: 5 / 4; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+.concept-tile .cb { height: 12px; width: 62%; display: block; }
+.concept-tile .cg { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 3px; }
+.concept-tile .cg i { display: block; }
+.concept-tile b { font-size: var(--fs-4); font-weight: 700; line-height: 1.2; }
+.concept-tile small { font-size: var(--fs-1); color: var(--muted); }
+/* 컨셉별 손질 */
+html[data-skin="signal"] .g .tl, html[data-skin="signal"] .g .dh span, html[data-skin="signal"] .top-card .t, html[data-skin="signal"] .ring b { font-family: var(--font-num); }
+html[data-skin="signal"] .strip-btn.best { background: var(--gold-bright); color: var(--accent-ink); }
+html[data-skin="signal"] .strip-btn.best > .ms:first-child { color: inherit; }
+html[data-skin="signal"] .head .title, html[data-skin="dalryeok"] .head .title { font-weight: 400; font-size: 1.25rem; }
+html[data-skin="ticket"] .card, html[data-skin="ticket"] .strip-btn, html[data-skin="ticket"] .people-n { box-shadow: 0 0 0 1px var(--ink); }
+html[data-skin="ticket"] .strip-btn.best { border-right: 0; background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--ink), 4px 4px 0 var(--ink); }
+html[data-skin="ticket"] .strip-btn.best > .ms:first-child { color: var(--primary); }
+html[data-skin="ticket"] .strip-btn.best b { color: var(--primary); }
+
+/* ══ v1.12: 약속 티켓 ══ */
+.ticket { display: flex; background: var(--card); color: var(--ink); border-radius: var(--r-card, 14px); box-shadow: 0 0 0 1.5px var(--line), var(--shadow); overflow: hidden; }
+html[data-sharp] .ticket { box-shadow: 0 0 0 1.5px var(--ink), 6px 6px 0 var(--ink); margin: 0 8px 8px 2px; overflow: visible; }
+.tk-main { flex: 1; min-width: 0; padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 8px; }
+.tk-top { display: flex; justify-content: space-between; font-size: var(--fs-1); letter-spacing: 1.5px; color: var(--muted); }
+.tk-title { font-family: var(--font-title); font-weight: 700; font-size: 1.3rem; line-height: 1.3; padding-bottom: 10px; border-bottom: 1.5px solid var(--ink); overflow-wrap: anywhere; }
+.tk-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tk-two small { display: block; font-size: var(--fs-1); color: var(--muted); }
+.tk-two b { display: block; font-family: var(--font-title); font-size: 1.45rem; line-height: 1.25; }
+.tk-two div:first-child b { color: var(--primary); }
+.tk-two span { font-size: var(--fs-2); }
+.tk-who { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; font-size: var(--fs-2); font-weight: 600; padding-top: 2px; }
+.tk-who span { margin-left: 6px; }
+.tk-stub { width: 76px; flex: none; border-left: 2px dashed var(--ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+.tk-seal { width: 52px; height: 52px; border-radius: 50% !important; box-shadow: inset 0 0 0 2.5px var(--primary); color: var(--primary); display: flex; align-items: center; justify-content: center; font-family: var(--font-title); font-weight: 700; font-size: 1rem; transform: rotate(-12deg); }
+.tk-app { font-size: 10px; letter-spacing: 1px; color: var(--muted); text-align: center; line-height: 1.5; }
+.soon-row { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 12px; background: var(--bg-soft); font-size: var(--fs-2); }
+.soon-row > .ms { color: var(--primary); }
+.soon-tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--mint); color: var(--ink); margin-left: 4px; }
+.maker a { color: var(--muted); text-decoration: underline; }
