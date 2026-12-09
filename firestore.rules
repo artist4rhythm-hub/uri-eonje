@@ -1,5 +1,9 @@
 rules_version = '2';
-// 우리 언제 만날까? — Firestore 보안 규칙 v1.9
+// 우리 언제 만날까? — Firestore 보안 규칙 v1.13
+// v1.13 (2026-12-09): Google 로그인(선택)을 위해
+//   · 모임에 '함께 관리하는 계정(admins)' 목록 — 만든 사람이 다른 기기에서 Google 계정으로 로그인해도 확정·고치기를 할 수 있게.
+//     admins는 이미 만든 사람(또는 admins)만 바꿀 수 있고, 10개까지.
+//   · users/{계정}: 내 모임 목록·이름. Google로 로그인한 본인만 읽고 쓸 수 있어요 (익명은 못 씀).
 // v1.9 (2026-12-02): 모임에 '분위기(theme)' 한 칸을 저장할 수 있게 (만든 사람만 고칠 수 있는 것은 그대로)
 // v1.6 (2026-12-02): 참여자 기록에 '처음 들어온 시각(joinedAt)'을 함께 저장할 수 있게 (사람별 색 순서용)
 // v1.3 (2026-12-02): 관리자(수퍼관리자 Google 계정)만 모임 목록·참여 수·오류 알림판을 볼 수 있게,
@@ -19,7 +23,7 @@ service cloud.firestore {
     }
     function str(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
     function meetingFields() {
-      return ['title', 'desc', 'tag', 'dates', 'start', 'end', 'unit', 'fine', 'step', 'expected', 'confirmed', 'owner', 'v', 'createdAt', 'updatedAt', 'theme'];
+      return ['title', 'desc', 'tag', 'dates', 'start', 'end', 'unit', 'fine', 'step', 'expected', 'confirmed', 'owner', 'v', 'createdAt', 'updatedAt', 'theme', 'admins'];
     }
     function validMeeting(d) {
       return d.keys().hasOnly(meetingFields())
@@ -27,6 +31,7 @@ service cloud.firestore {
         && (!('desc' in d) || str(d.desc, 0, 60))
         && (!('tag' in d) || str(d.tag, 0, 10))
         && (!('theme' in d) || str(d.theme, 1, 20))
+        && (!('admins' in d) || (d.admins is list && d.admins.size() <= 10))
         && d.dates is list && d.dates.size() >= 1 && d.dates.size() <= 31
         && d.start is int && d.end is int && d.start >= 0 && d.end <= 1440 && d.end > d.start
         && d.unit in [30, 60]
@@ -36,18 +41,29 @@ service cloud.firestore {
         && (!('confirmed' in d) || d.confirmed == null || d.confirmed is map);
     }
 
+    // 이 모임을 관리할 수 있는 사람: 만든 사람 또는 admins에 든 계정
+    function manages(d) {
+      return request.auth != null
+        && (d.owner == request.auth.uid || ('admins' in d && request.auth.uid in d.admins));
+    }
+    function isGoogle() {
+      // 익명 기록에 계정을 붙인 경우도 포함하려고, 로그인 방식 대신 '계정 이메일이 있는지'로 봐요
+      return request.auth != null && request.auth.token.get('email', '') != '';
+    }
+
     match /meetings/{meetingId} {
       allow get: if true;
       allow list: if isAdmin();
       allow create: if signedIn()
         && request.resource.data.owner == request.auth.uid
+        && !('admins' in request.resource.data)
         && validMeeting(request.resource.data);
       allow update: if signedIn()
-        && resource.data.owner == request.auth.uid
+        && manages(resource.data)
         && request.resource.data.owner == resource.data.owner
         && request.resource.data.dates == resource.data.dates
         && validMeeting(request.resource.data);
-      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+      allow delete: if signedIn() && manages(resource.data);
 
       match /people/{uid} {
         allow read: if true;
@@ -60,8 +76,18 @@ service cloud.firestore {
           && request.resource.data.avail.size() <= 31;
         allow delete: if signedIn()
           && (request.auth.uid == uid
-              || get(/databases/$(database)/documents/meetings/$(meetingId)).data.owner == request.auth.uid);
+              || manages(get(/databases/$(database)/documents/meetings/$(meetingId)).data));
       }
+    }
+
+    // 내 계정: 모임 목록·이름 (Google로 로그인한 본인만)
+    match /users/{uid} {
+      allow read: if isGoogle() && request.auth.uid == uid;
+      allow create, update: if isGoogle() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'meetings', 'updatedAt'])
+        && (!('name' in request.resource.data) || str(request.resource.data.name, 0, 20))
+        && (!('meetings' in request.resource.data) || (request.resource.data.meetings is list && request.resource.data.meetings.size() <= 30));
+      allow delete: if isGoogle() && request.auth.uid == uid;
     }
 
     // 오류 알림판: 사용자 화면의 오류만 모아요 (입력한 자료는 보내지 않음). 읽기·지우기는 관리자 화면에서만.

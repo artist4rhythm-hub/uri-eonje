@@ -1,5 +1,8 @@
 /* v1.12 (2026-12-03): 관제탑 접속 통계를 ⚙ 설정 서랍(앱 설치 아래)으로 옮김(관제탑 주인에게만), 떠 있는 단추 숨김(data-menu) */
 // 우리 언제 만날까? — 화면과 동작 v1.13
+// v1.13 (2026-12-09): Google 로그인(선택) — 설정 맨 위 '내 계정'. 로그인하면 내 모임 목록·이름이 계정에 저장되고,
+//                     다른 기기에서 로그인하면 칠한 시간과 만든 모임 권한(확정·고치기)이 그대로 이어져요. 로그인 없이도 다 쓸 수 있어요.
+//                     오류 알림판: 내용 없는 'Script error.'(다른 사이트 코드에서 난 오류)는 기록하지 않아요.
 // v1.12b (2026-12-04): 모임 열 때 화면 컨셉 고르기(숲·달력이네·시그널·약속 티켓, 색만 다른 분위기는 서랍 안).
 //                     약속 티켓 — 시간이 정해지면 티켓 한 장이 나오고, 그림으로 단톡방에 보낼 수 있어요.
 //                     설정에 개인정보 안내·이용 안내 링크, 만든 사람에게만 '자동 총무(준비 중)' 한 줄 안내.
@@ -67,12 +70,17 @@ const prefs = LS.get('ue.prefs', { theme: 'system', size: 'm' });
 // ── 시작 ───────────────────────────────────
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs);
-window.addEventListener('error', (e) => S.store && S.store.logError(e.message, (e.filename || '') + ':' + (e.lineno || '')));
+window.addEventListener('error', (e) => {
+  // 'Script error.' = 다른 주소에서 불러온 코드의 오류라 내용이 가려진 것. 고칠 단서가 없어서 기록하지 않아요.
+  if (!e.filename && /^Script error\.?$/i.test(e.message || '')) return;
+  S.store && S.store.logError(e.message, (e.filename || '') + ':' + (e.lineno || ''));
+});
 window.addEventListener('unhandledrejection', (e) => S.store && S.store.logError('promise: ' + (e.reason && e.reason.message || e.reason), 'promise'));
 
 (async function boot() {
   applyPrefs();
   try { S.store = await createStore(); } catch (e) { console.error(e); }
+  syncProfile();
   try { Object.assign(S.flags, await S.store.getFlags()); } catch (e) {}
   window.addEventListener('hashchange', route);
   route();
@@ -215,7 +223,7 @@ function renderIntro() {
       <li><span class="how-n">3</span><div><b>칠하면 끝</b><span>진하기와 점으로 현황이 보이고, 가장 좋은 시간을 골라 줘요</span></div>${ms('auto_awesome')}</li>
     </ol>
     <div class="feat">
-      <span>${ms('lock_open')}가입·로그인 없음</span><span>${ms('content_paste')}카톡 글 붙여넣기</span><span>${ms('timer')}1분 단위까지</span><span>${ms('calendar_add_on')}내 캘린더에 넣기</span>
+      <span>${ms('lock_open')}로그인 없이 시작</span><span>${ms('content_paste')}카톡 글 붙여넣기</span><span>${ms('timer')}1분 단위까지</span><span>${ms('calendar_add_on')}내 캘린더에 넣기</span>
     </div>
   </section>
   ${isStandalone() ? '' : `<section class="section" style="padding:22px 20px 0">
@@ -227,6 +235,7 @@ function renderIntro() {
   ${recent.length ? `<section class="section stack" style="padding:26px 20px 0">
     <div class="label">${ms('history')}최근 모임</div>
     <div class="recent">${recent.slice(0, 5).map((r) => `<a href="#/m/${esc(r.id)}"><div class="recent-item">${ms('event_available')}<div class="grow" style="min-width:0"><div style="font-weight:600;font-size:var(--fs-3)">${esc(r.title)}</div><div class="hint">${new Date(r.at).toLocaleDateString('ko-KR')} 에 열어 봄</div></div>${ms('chevron_right')}</div></a>`).join('')}</div>
+  ${!account() && S.store && S.store.mode === 'firebase' ? `<button class="btn line" data-act="login" style="justify-content:flex-start">${ms('devices')}다른 기기에서도 이 목록을 보려면 Google로 로그인</button>` : ''}
   </section>` : ''}
   <p class="foot">무료로 마음껏 쓰세요 <span>· artist4rhythm</span></p>`;
   renderDock(`<a class="btn big dark pill grow" href="#/new" style="text-decoration:none">${ms('add_circle')}모임 열기</a>`);
@@ -584,10 +593,72 @@ function openMeeting(id, isNew) {
 function remember(m) {
   const r = LS.get('ue.recent', []).filter((x) => x.id !== m.id);
   r.unshift({ id: m.id, title: m.title, at: Date.now() });
-  LS.set('ue.recent', r.slice(0, 12));
+  LS.set('ue.recent', r.slice(0, 30));
+  pushProfile();
+}
+// ── 계정(로그인) ──
+const account = () => (S.store && S.store.account ? S.store.account() : null);
+let _profT = null;
+function pushProfile(extra) {
+  if (!account()) return;
+  clearTimeout(_profT);
+  _profT = setTimeout(() => S.store.saveProfile({ meetings: LS.get('ue.recent', []).slice(0, 30), ...(extra || {}) }).catch((e) => S.store.logError('profile: ' + e.message, 'profile')), extra ? 0 : 1500);
+}
+// 로그인돼 있으면 계정의 모임 목록·이름을 이 기기와 합쳐요
+async function syncProfile() {
+  if (!account()) return;
+  try {
+    const pf = (await S.store.getProfile()) || {};
+    const map = new Map();
+    [...(pf.meetings || []), ...LS.get('ue.recent', [])].forEach((x) => { if (x && x.id) { const o = map.get(x.id); if (!o || (x.at || 0) > (o.at || 0)) map.set(x.id, x); } });
+    const merged = [...map.values()].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 30);
+    LS.set('ue.recent', merged);
+    S.profileName = pf.name || '';
+    if (S.profileName && !LS.get('ue.lastName', '')) LS.set('ue.lastName', S.profileName);
+    await S.store.saveProfile({ meetings: merged, ...(pf.name ? {} : { name: LS.get('ue.lastName', '') || account().name.slice(0, 20) }) });
+    if (S.page === 'intro') renderIntro();
+  } catch (e) { S.store.logError('sync: ' + e.message, 'profile'); }
+}
+async function doLogin() {
+  if (!S.store || S.store.mode !== 'firebase') { toast('체험 모드에서는 로그인할 수 없어요'); return; }
+  try {
+    const r = await S.store.signIn(LS.get('ue.recent', []).map((x) => x.id));
+    await syncProfile();
+    if (r.changed) { toast('로그인했어요. 이 기기 기록을 계정으로 옮겼어요'); setTimeout(() => location.reload(), 900); return; }
+    toast('로그인했어요. 이제 다른 기기에서도 이어져요');
+    if ($('#acctBox')) openSettings();
+  } catch (e) {
+    const c = e && e.code;
+    const msg = c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request' ? '로그인을 취소했어요'
+      : c === 'auth/popup-blocked' ? '로그인 창이 막혔어요. 브라우저에서 팝업을 허용해 주세요'
+      : c === 'auth/network-request-failed' ? '인터넷 연결을 확인해 주세요'
+      : c === 'auth/operation-not-supported-in-this-environment' || c === 'auth/web-storage-unsupported' ? '이 브라우저에서는 로그인이 안 돼요. Safari나 Chrome으로 열어 주세요'
+      : '로그인하지 못했어요';
+    toast(msg);
+    if (!/closed|cancelled/.test(c || '')) S.store.logError('login: ' + (c || e.message), 'login');
+  }
+}
+async function doLogout() {
+  try { await S.store.signOut(); toast('로그아웃했어요'); setTimeout(() => location.reload(), 700); }
+  catch (e) { toast('로그아웃하지 못했어요'); }
+}
+function accountBox() {
+  if (!S.store || S.store.mode !== 'firebase') return '';
+  const ac = account();
+  if (ac) return `<div class="set-group" id="acctBox">
+      <div class="label">${ms('account_circle')}내 계정</div>
+      <div class="acct">${ac.photo ? `<img src="${esc(ac.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="acct-i">${ms('person')}</span>`}<div class="grow" style="min-width:0"><b>${esc(ac.name || '이름 없음')}</b><div class="hint">${esc(ac.email)}</div></div>
+        <button class="btn small" data-act="logout">로그아웃</button></div>
+      <p class="hint" style="margin:0">${ms('sync', '')} 내 모임 목록·이름·칠한 시간이 이 계정으로 이어져요. 만든 모임은 다른 기기에서도 확정하고 고칠 수 있어요.</p>
+    </div>`;
+  return `<div class="set-group" id="acctBox">
+      <div class="label">${ms('account_circle')}내 계정 <span class="hint" style="font-weight:400">선택</span></div>
+      <button class="btn big google" data-act="login"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 38.2 44 33 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Google로 로그인하고 이어 쓰기</button>
+      <p class="hint" style="margin:0">로그인하면 폰·패드·컴퓨터 어디서 열어도 내 이름·칠한 시간·내 모임 목록이 그대로예요. 지금 이 기기에서 한 것도 계정으로 옮겨 가요. 로그인하지 않아도 모든 기능을 쓸 수 있어요.</p>
+    </div>`;
 }
 
-const isOwner = () => S.m && S.m.owner === S.store.uid;
+const isOwner = () => !!(S.m && S.store && (S.m.owner === S.store.uid || (S.m.admins || []).includes(S.store.uid)));
 // ── 사람별 색: 처음 들어온 순서대로 고정 ──
 const PALETTE = ['#E5484D', '#3B82F6', '#2F9E44', '#F76B15', '#9B4DCA', '#0C9CA6', '#E24A8D', '#5B5BD6', '#8D5A3B', '#5F6B7A'];
 let _cm = { ref: null, name: null, map: new Map() };
@@ -1256,11 +1327,13 @@ const sheetHead = (title, sub) => `<div class="sheet-head"><div class="grow"><h2
 
 // 이름
 function openName() {
-  openSheet(`${sheetHead('이름만 적어 주세요', '로그인은 필요 없어요. 이 기기에 기억해 둘게요.')}
+  const ac = account();
+  openSheet(`${sheetHead('이름만 적어 주세요', ac ? `${esc(ac.email)} 계정으로 저장돼요` : '로그인은 필요 없어요. 이 기기에 기억해 둘게요.')}
     <div class="stack">
-      <input id="nameIn" class="input" maxlength="20" placeholder="예: 현우" value="${esc(S.name || LS.get('ue.lastName', ''))}" autofocus aria-label="내 이름">
+      <input id="nameIn" class="input" maxlength="20" placeholder="예: 현우" value="${esc(S.name || S.profileName || LS.get('ue.lastName', ''))}" autofocus aria-label="내 이름">
       <button class="btn big primary" data-act="saveName">${ms('check')}시작하기</button>
-      <p class="hint" style="margin:0">다른 휴대폰이나 컴퓨터에서 열면 이름을 다시 적어 주세요. 같은 이름이라도 새로 들어가요.</p>
+      ${ac ? '<p class="hint" style="margin:0">다른 기기에서도 같은 계정으로 로그인하면 이어서 칠할 수 있어요.</p>'
+        : S.store && S.store.mode === 'firebase' ? `<button class="btn line" data-act="login" style="justify-content:flex-start">${ms('devices')}Google로 로그인하면 기기를 바꿔도 이어져요</button>` : ''}
     </div>`, (sh) => {
       $('#nameIn', sh).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) saveName(); });
     });
@@ -1282,6 +1355,7 @@ function saveName(force) {
   }
   if (tw && force === 'same') { S._joinedAt = tw.joinedAt || tw.updatedAt || null; S.mine = {}; for (const [k, f] of Object.entries(tw.avail || {})) S.mine[k] = toPairs(f); S.locked = hasMine(); }
   S.name = v; S._pendingName = null; LS.set('ue.name.' + S.m.id, v); LS.set('ue.lastName', v);
+  if (account() && v !== S.profileName) { S.profileName = v; pushProfile({ name: v }); }
   closeSheet(); const mn = $('#myName'); if (mn) mn.textContent = v;
   saveMine(); renderTops(); renderGrid(); renderPeopleMini();
   toast(force === 'same' ? `${v} 님, 칠한 내용을 이어 왔어요` : `${v} 님, 되는 칸을 눌러 칠해 주세요`);
@@ -1550,6 +1624,7 @@ async function copy(t) {
 function openSettings() {
   const inMeet = S.page === 'meet' && S.m;
   openSheet(`${sheetHead('설정')}
+    ${accountBox()}
     <div class="set-group">
       <div class="label">${ms('contrast')}화면 밝기</div>
       <div class="seg light" style="display:flex">${[['light', '밝게'], ['dark', '어둡게'], ['system', '기기 따라']].map(([v, l]) => `<button style="flex:1" class="${prefs.theme === v ? 'on' : ''}" data-set="theme" data-v="${v}" aria-pressed="${prefs.theme === v}">${l}</button>`).join('')}</div>
@@ -1564,7 +1639,7 @@ function openSettings() {
       ${isOwner() ? `<button class="btn" data-act="editMeet" style="justify-content:flex-start">${ms('edit')}모임 이름·설명·참여자 고치기</button>` : ''}
       <button class="btn" data-act="timeMachine" style="justify-content:flex-start">${ms('history')}되돌리기 (타임머신)</button>
       <button class="btn" data-act="copyLink" style="justify-content:flex-start">${ms('link')}모임 링크 복사</button>
-      ${isOwner() ? '<p class="hint" style="margin:0">이 기기에서 만든 모임이라 고치기와 확정을 할 수 있어요.</p>' : ''}
+      ${isOwner() ? `<p class="hint" style="margin:0">${account() ? '내가 만든 모임이라' : '이 기기에서 만든 모임이라'} 고치기와 확정을 할 수 있어요.</p>` : ''}
       ${isOwner() ? `<div class="soon-row">${ms('autorenew')}<div class="grow"><b>자동 총무</b> <span class="soon-tag">준비 중</span><div class="hint">매주·매달 모임을 알아서 열고 챙겨 주는 기능이에요. 지금 쓰는 기능은 계속 무료예요.</div></div></div>` : ''}
     </div>` : ''}
     <div class="set-group">
@@ -1653,6 +1728,8 @@ document.addEventListener('click', async (e) => {
     case 'unconfirm': try { await S.store.updateMeeting(S.m.id, { confirmed: null }); toast('확정을 풀었어요'); } catch (err) { toast('풀지 못했어요'); } break;
     case 'ics': downloadIcs(); break;
     case 'ticket': openTicket(); break;
+    case 'login': doLogin(); break;
+    case 'logout': doLogout(); break;
     case 'ticketShare': shareTicket(); break;
     case 'copyLink': await copy(meetUrl(S.m.id)); toast('링크를 복사했어요'); break;
     case 'editMeet': openEditMeet(); break;
